@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name            Waze Edit Count Monitor
 // @namespace       https://greasyfork.org/en/users/45389-mapomatic
-// @version         2024.12.12.04
+// @version         2025.12.30.02
 // @description     Displays your daily edit count in the WME toolbar.  Warns if you might be throttled. Extended with additional statistics including session time and map tracking.
 // @author          MapOMatic, hiwi234
 // @include         /^https:\/\/(www|beta)\.waze\.com\/(?!user\/)(.{2,6}\/)?editor\/?.*$/
@@ -187,9 +187,9 @@
 
         timeTrackingData.unshift(sessionEntry); // Neueste Einträge zuerst
 
-        // Begrenze auf 100 Einträge
-        if (timeTrackingData.length > 100) {
-            timeTrackingData = timeTrackingData.slice(0, 100);
+        // Begrenze auf 1000 Einträge
+        if (timeTrackingData.length > 1000) {
+            timeTrackingData = timeTrackingData.slice(0, 1000);
         }
 
         saveTimeTrackingData();
@@ -639,6 +639,102 @@
         console.log('Edit Count Monitor:', message);
     }
 
+    // Custom Tooltip Implementation (kompatibel mit jQuery UI und anderen Scripts)
+    let $customTooltip = null;
+    let tooltipTimeout = null;
+    
+    function initCustomTooltip($element) {
+        // Erstelle Tooltip-Container falls nicht vorhanden
+        if (!$customTooltip) {
+            $customTooltip = $(`
+                <div id="wecm-custom-tooltip" style="
+                    position: fixed;
+                    z-index: 100000;
+                    background: rgba(30, 30, 30, 0.80);
+                    color: #e0e0e0;
+                    border: 1px solid rgba(80, 80, 80, 0.4);
+                    border-radius: 6px;
+                    padding: 10px 14px;
+                    box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+                    max-width: 220px;
+                    font-size: 12px;
+                    line-height: 1.4;
+                    display: none;
+                    pointer-events: none;
+                "></div>
+            `);
+            $('body').append($customTooltip);
+        }
+        
+        $element.on('mouseenter.wecm', function(e) {
+            if (tooltipTimeout) clearTimeout(tooltipTimeout);
+            
+            tooltipTimeout = setTimeout(() => {
+                const content = $(this).attr('data-original-title');
+                if (!content) return;
+                
+                // Update session time dynamisch
+                const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
+                const sessionTimeFormatted = formatSessionTime(currentSessionTime);
+                const texts = getLocalizedText();
+                const sessionTimeText = `<li>${texts.sessionTime}:&nbsp;${sessionTimeFormatted}</li>`;
+                
+                // Replace old session time with new one
+                const sessionTimeRegex = /<li>[^<]*(?:Session time|Sitzungszeit|Temps session|Tiempo sesión|Tempo sessione|Sessietijd|Istuntoaika):&nbsp;[^<]*<\/li>/;
+                let updatedContent = content.replace(sessionTimeRegex, sessionTimeText);
+                
+                $customTooltip.html(updatedContent).show();
+                positionTooltip($(this), e);
+            }, 100);
+        });
+        
+        $element.on('mousemove.wecm', function(e) {
+            if ($customTooltip.is(':visible')) {
+                positionTooltip($(this), e);
+            }
+        });
+        
+        $element.on('mouseleave.wecm', function() {
+            if (tooltipTimeout) clearTimeout(tooltipTimeout);
+            $customTooltip.hide();
+        });
+    }
+    
+    function positionTooltip($element, e) {
+        const tooltipWidth = $customTooltip.outerWidth();
+        const tooltipHeight = $customTooltip.outerHeight();
+        const windowWidth = $(window).width();
+        const windowHeight = $(window).height();
+        
+        // Position über dem Element
+        const elemOffset = $element.offset();
+        const elemHeight = $element.outerHeight();
+        
+        let left = elemOffset.left;
+        let top = elemOffset.top - tooltipHeight - 10;
+        
+        // Wenn nicht genug Platz oben, zeige unten
+        if (top < 10) {
+            top = elemOffset.top + elemHeight + 10;
+        }
+        
+        // Horizontale Begrenzung
+        if (left + tooltipWidth > windowWidth - 10) {
+            left = windowWidth - tooltipWidth - 10;
+        }
+        if (left < 10) left = 10;
+        
+        // Vertikale Begrenzung
+        if (top + tooltipHeight > windowHeight - 10) {
+            top = windowHeight - tooltipHeight - 10;
+        }
+        
+        $customTooltip.css({
+            left: left + 'px',
+            top: top + 'px'
+        });
+    }
+
     // Hilfsfunktion zur Berechnung von Durchschnittswerten
     function calculateAverage(array) {
         if (!array || array.length === 0) return 0;
@@ -962,36 +1058,8 @@
                 // Beta WME, as of 4/25/2023
                     $('#toolbar > div > div.secondary-toolbar > div:nth-child(1)').after($outputElemContainer);
                 }
-                $outputElem.tooltip({
-                    placement: 'auto top',
-                    delay: { show: 100, hide: 100 },
-                    html: true,
-                    trigger: 'hover',
-                    template: '<div class="tooltip wecm-tooltip" role="tooltip"><div class="tooltip-arrow"></div>'
-                        + '<div class="wecm-tooltip-header"><b></b></div>'
-                        + '<div class="wecm-tooltip-body tooltip-inner""></div></div>'
-                });
-                
-                // Update tooltip content on mouseenter to show current session time
-                $outputElem.on('mouseenter', function() {
-                    const currentTitle = $(this).attr('data-original-title');
-                    if (currentTitle) {
-                        // Update session time in the tooltip
-                        const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
-                        const sessionTimeFormatted = formatSessionTime(currentSessionTime);
-                        const texts = getLocalizedText();
-                        const sessionTimeText = `<li>${texts.sessionTime}:&nbsp;${sessionTimeFormatted}</li>`;
-                        
-                        // Replace old session time with new one
-                        const sessionTimeRegex = /<li>[^<]*(?:Session time|Sitzungszeit|Temps session|Tiempo sesión|Tempo sessione|Sessietijd|Istuntoaika):&nbsp;[^<]*<\/li>/;
-                        let updatedTitle = currentTitle.replace(sessionTimeRegex, sessionTimeText);
-                        
-                        $(this).attr('data-original-title', updatedTitle);
-                        if ($(this).data('bs.tooltip')) {
-                            $(this).data('bs.tooltip').options.title = updatedTitle;
-                        }
-                    }
-                });
+                // Custom tooltip implementation (kompatibel mit jQuery UI)
+                initCustomTooltip($outputElem);
 
                 // Add real-time counter element if it doesn't exist
                 if ($('#wecm-realtime-counter').length === 0) {
@@ -1591,6 +1659,47 @@
         userName = sdk.State.getUserInfo().userName;
 
         GM_addStyle(`
+            /* Custom Tooltip Styling - Dark Theme */
+            #wecm-custom-tooltip {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            }
+            #wecm-custom-tooltip li {
+                text-align: left;
+                margin: 4px 0;
+                padding-left: 0;
+                color: #e0e0e0;
+            }
+            #wecm-custom-tooltip ul {
+                margin: 8px 0;
+                padding-left: 20px;
+                list-style: disc;
+                list-style-position: outside;
+                text-align: left;
+            }
+            #wecm-custom-tooltip strong {
+                color: #64B5F6;
+                display: block;
+                margin-top: 12px;
+                margin-bottom: 6px;
+                font-size: 14px;
+                text-align: center;
+            }
+            #wecm-custom-tooltip .wecm-warning {
+                border-radius: 6px;
+                padding: 6px 10px;
+                margin-top: 10px;
+                margin-bottom: 5px;
+            }
+            #wecm-custom-tooltip .wecm-warning.yellow {
+                background-color: rgba(255, 235, 59, 0.9);
+                color: #333;
+            }
+            #wecm-custom-tooltip .wecm-warning.red {
+                background-color: rgba(244, 67, 54, 0.9);
+                color: white;
+            }
+
+            /* Legacy tooltip classes (für Kompatibilität) */
             .wecm-tooltip li {text-align: left; margin: 2px 0;}
             .wecm-tooltip ul {margin: 5px 0; padding-left: 20px;}
             .wecm-tooltip strong {color: #2196F3; display: block; margin-top: 8px; margin-bottom: 4px;}
