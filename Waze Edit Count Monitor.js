@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name            Waze Edit Count Monitor
 // @namespace       https://greasyfork.org/en/users/45389-mapomatic
-// @version         2024.10.28.003
+// @version         2025.12.30.02
 // @description     Displays your daily edit count in the WME toolbar.  Warns if you might be throttled. Extended with additional statistics including session time and map tracking.
 // @author          MapOMatic, hiwi234
 // @include         /^https:\/\/(www|beta)\.waze\.com\/(?!user\/)(.{2,6}\/)?editor\/?.*$/
@@ -43,6 +43,9 @@
     let timeTrackingData = []; // Array für gespeicherte Zeiten
     let pausedTime = 0; // Akkumulierte Pause-Zeit
     let pauseStartTime = 0; // Zeitpunkt, wann die Pause begonnen hat
+    let useLeadingZeros = true; // Nullen-Formatierung (Standard: an)
+    let timerColor = '#9E9E9E'; // Timer-Farbe (Standard: hellgrau)
+    let timerUpdateInterval = 1000; // Update-Intervall in Millisekunden (Standard: 1 Sekunde)
 
     // Distance-Tracking Variablen (stored in km, displayed based on user preference)
     let sessionKilometers = 0;
@@ -51,13 +54,10 @@
     // Helper function to check if imperial units are enabled
     function isImperialUnits() {
         try {
-            // Check WME preferences for unit system
-            if (typeof W !== 'undefined' && W.prefs && typeof W.prefs.isImperial !== 'undefined') {
-                return W.prefs.isImperial;
-            }
-            // Fallback: check model
-            if (typeof W !== 'undefined' && W.model && typeof W.model.isImperial !== 'undefined') {
-                return W.model.isImperial;
+            // Use SDK to get user settings
+            const userSettings = sdk.Settings.getUserSettings();
+            if (userSettings && typeof userSettings.isImperial !== 'undefined') {
+                return userSettings.isImperial;
             }
         } catch (error) {
             console.warn('[WECM] Could not determine unit system:', error);
@@ -89,26 +89,29 @@
     let realtimeUpdateInterval = null;
 
     // Simple real-time counter update function
+    // Cache für Container-Lookup
+    let $cachedRealtimeContainer = null;
+    
     function updateRealtimeCounter() {
         if (!$realtimeCounterElem) return;
 
-        // Sichtbarkeit der Zeit-Anzeige prüfen - kompletten Container verstecken
-        const $realtimeContainer = $realtimeCounterElem.closest('.toolbar-button');
-        if (!timeTrackingVisible) {
-            $realtimeContainer.hide();
+        // Wenn pausiert oder nicht sichtbar, früh abbrechen
+        if (timeTrackingPaused || !timeTrackingVisible) {
             return;
-        } else {
-            $realtimeContainer.show();
         }
 
-        // Wenn pausiert, Zeit nicht aktualisieren
-        if (timeTrackingPaused) {
-            return;
+        // Cache Container-Lookup (nur einmal suchen)
+        if (!$cachedRealtimeContainer) {
+            $cachedRealtimeContainer = $realtimeCounterElem.closest('.toolbar-button');
         }
 
         const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
         const formattedTime = formatSessionTime(currentSessionTime);
-        $realtimeCounterElem.text(formattedTime);
+        
+        // Nur aktualisieren wenn sich der Text geändert hat
+        if ($realtimeCounterElem.text() !== formattedTime) {
+            $realtimeCounterElem.text(formattedTime);
+        }
     }
 
     // Zeit-Tracking Local Storage Funktionen
@@ -119,6 +122,14 @@
                 const settings = JSON.parse(saved);
                 timeTrackingPaused = settings.paused !== undefined ? settings.paused : false;
                 timeTrackingVisible = settings.visible !== undefined ? settings.visible : true;
+                useLeadingZeros = settings.useLeadingZeros !== undefined ? settings.useLeadingZeros : true;
+                timerColor = settings.timerColor || '#9E9E9E';
+                timerUpdateInterval = settings.timerUpdateInterval || 1000;
+
+                // Wenn pausiert beim Laden, setze pauseStartTime
+                if (timeTrackingPaused) {
+                    pauseStartTime = Date.now();
+                }
             }
         } catch (error) {
             console.error('Fehler beim Laden der Zeit-Tracking Einstellungen:', error);
@@ -129,7 +140,10 @@
         try {
             const settings = {
                 paused: timeTrackingPaused,
-                visible: timeTrackingVisible
+                visible: timeTrackingVisible,
+                useLeadingZeros: useLeadingZeros,
+                timerColor: timerColor,
+                timerUpdateInterval: timerUpdateInterval
             };
             localStorage.setItem('wecm-time-tracking-settings', JSON.stringify(settings));
         } catch (error) {
@@ -173,9 +187,9 @@
 
         timeTrackingData.unshift(sessionEntry); // Neueste Einträge zuerst
 
-        // Begrenze auf 100 Einträge
-        if (timeTrackingData.length > 100) {
-            timeTrackingData = timeTrackingData.slice(0, 100);
+        // Begrenze auf 1000 Einträge
+        if (timeTrackingData.length > 1000) {
+            timeTrackingData = timeTrackingData.slice(0, 1000);
         }
 
         saveTimeTrackingData();
@@ -498,6 +512,30 @@
                             isDutch ? 'Tijd tonen' :
                             isFinnish ? 'Näytä aika' : 'Zeit anzeigen',
 
+            useLeadingZeros: isEnglish ? 'Leading zeros' :
+                            isGerman ? 'Führende Nullen' :
+                            isFrench ? 'Zéros initiaux' :
+                            isSpanish ? 'Ceros iniciales' :
+                            isItalian ? 'Zeri iniziali' :
+                            isDutch ? 'Voorloopnullen' :
+                            isFinnish ? 'Etunollat' : 'Leading zeros',
+
+            timerColorLabel: isEnglish ? 'Timer color' :
+                            isGerman ? 'Timer-Farbe' :
+                            isFrench ? 'Couleur du minuteur' :
+                            isSpanish ? 'Color del temporizador' :
+                            isItalian ? 'Colore timer' :
+                            isDutch ? 'Timer kleur' :
+                            isFinnish ? 'Ajastimen väri' : 'Timer color',
+
+            timerUpdateInterval: isEnglish ? 'Update interval' :
+                                isGerman ? 'Aktualisierungsintervall' :
+                                isFrench ? 'Intervalle de mise à jour' :
+                                isSpanish ? 'Intervalo de actualización' :
+                                isItalian ? 'Intervallo di aggiornamento' :
+                                isDutch ? 'Update-interval' :
+                                isFinnish ? 'Päivitysväli' : 'Update interval',
+
             noDataAvailable: isEnglish ? 'No data available' :
                             isGerman ? 'Keine Daten verfügbar' :
                             isFrench ? 'Aucune donnée disponible' :
@@ -576,12 +614,125 @@
                 isSpanish ? 'y' :
                 isItalian ? 'e' :
                 isDutch ? 'en' :
-                isFinnish ? 'ja' : 'and'
+                isFinnish ? 'ja' : 'and',
+
+            // Einheiten für Distanz
+            kilometers: isEnglish ? 'Kilometers' :
+                       isGerman ? 'Kilometer' :
+                       isFrench ? 'Kilomètres' :
+                       isSpanish ? 'Kilómetros' :
+                       isItalian ? 'Chilometri' :
+                       isDutch ? 'Kilometers' :
+                       isFinnish ? 'Kilometrit' : 'Kilometers',
+
+            miles: isEnglish ? 'Miles' :
+                  isGerman ? 'Meilen' :
+                  isFrench ? 'Miles' :
+                  isSpanish ? 'Millas' :
+                  isItalian ? 'Miglia' :
+                  isDutch ? 'Mijlen' :
+                  isFinnish ? 'Mailit' : 'Miles'
         };
     }
 
     function log(message) {
         console.log('Edit Count Monitor:', message);
+    }
+
+    // Custom Tooltip Implementation (kompatibel mit jQuery UI und anderen Scripts)
+    let $customTooltip = null;
+    let tooltipTimeout = null;
+    
+    function initCustomTooltip($element) {
+        // Erstelle Tooltip-Container falls nicht vorhanden
+        if (!$customTooltip) {
+            $customTooltip = $(`
+                <div id="wecm-custom-tooltip" style="
+                    position: fixed;
+                    z-index: 100000;
+                    background: rgba(30, 30, 30, 0.80);
+                    color: #e0e0e0;
+                    border: 1px solid rgba(80, 80, 80, 0.4);
+                    border-radius: 6px;
+                    padding: 10px 14px;
+                    box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+                    max-width: 220px;
+                    font-size: 12px;
+                    line-height: 1.4;
+                    display: none;
+                    pointer-events: none;
+                "></div>
+            `);
+            $('body').append($customTooltip);
+        }
+        
+        $element.on('mouseenter.wecm', function(e) {
+            if (tooltipTimeout) clearTimeout(tooltipTimeout);
+            
+            tooltipTimeout = setTimeout(() => {
+                const content = $(this).attr('data-original-title');
+                if (!content) return;
+                
+                // Update session time dynamisch
+                const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
+                const sessionTimeFormatted = formatSessionTime(currentSessionTime);
+                const texts = getLocalizedText();
+                const sessionTimeText = `<li>${texts.sessionTime}:&nbsp;${sessionTimeFormatted}</li>`;
+                
+                // Replace old session time with new one
+                const sessionTimeRegex = /<li>[^<]*(?:Session time|Sitzungszeit|Temps session|Tiempo sesión|Tempo sessione|Sessietijd|Istuntoaika):&nbsp;[^<]*<\/li>/;
+                let updatedContent = content.replace(sessionTimeRegex, sessionTimeText);
+                
+                $customTooltip.html(updatedContent).show();
+                positionTooltip($(this), e);
+            }, 100);
+        });
+        
+        $element.on('mousemove.wecm', function(e) {
+            if ($customTooltip.is(':visible')) {
+                positionTooltip($(this), e);
+            }
+        });
+        
+        $element.on('mouseleave.wecm', function() {
+            if (tooltipTimeout) clearTimeout(tooltipTimeout);
+            $customTooltip.hide();
+        });
+    }
+    
+    function positionTooltip($element, e) {
+        const tooltipWidth = $customTooltip.outerWidth();
+        const tooltipHeight = $customTooltip.outerHeight();
+        const windowWidth = $(window).width();
+        const windowHeight = $(window).height();
+        
+        // Position über dem Element
+        const elemOffset = $element.offset();
+        const elemHeight = $element.outerHeight();
+        
+        let left = elemOffset.left;
+        let top = elemOffset.top - tooltipHeight - 10;
+        
+        // Wenn nicht genug Platz oben, zeige unten
+        if (top < 10) {
+            top = elemOffset.top + elemHeight + 10;
+        }
+        
+        // Horizontale Begrenzung
+        if (left + tooltipWidth > windowWidth - 10) {
+            left = windowWidth - tooltipWidth - 10;
+        }
+        if (left < 10) left = 10;
+        
+        // Vertikale Begrenzung
+        if (top + tooltipHeight > windowHeight - 10) {
+            top = windowHeight - tooltipHeight - 10;
+        }
+        
+        $customTooltip.css({
+            left: left + 'px',
+            top: top + 'px'
+        });
     }
 
     // Hilfsfunktion zur Berechnung von Durchschnittswerten
@@ -634,17 +785,32 @@
 
     // Hilfsfunktion zur Formatierung der Sitzungszeit
     function formatSessionTime(milliseconds) {
+        // Verhindere negative Werte
+        if (milliseconds < 0) milliseconds = 0;
+
         const totalSeconds = Math.floor(milliseconds / 1000);
         const hours = Math.floor(totalSeconds / 3600);
         const minutes = Math.floor((totalSeconds % 3600) / 60);
         const seconds = totalSeconds % 60;
 
-        if (hours > 0) {
-            return `${hours}h ${minutes}m`;
-        } else if (minutes > 0) {
-            return `${minutes}m ${seconds}s`;
+        if (useLeadingZeros) {
+            // Format H:MM:SS mit führenden Nullen
+            const paddedMinutes = String(Math.abs(minutes)).padStart(2, '0');
+            const paddedSeconds = String(Math.abs(seconds)).padStart(2, '0');
+            return `${Math.abs(hours)}:${paddedMinutes}:${paddedSeconds}`;
         } else {
-            return `${seconds}s`;
+            // Altes Format ohne führende Nullen
+            const absHours = Math.abs(hours);
+            const absMinutes = Math.abs(minutes);
+            const absSeconds = Math.abs(seconds);
+
+            if (absHours > 0) {
+                return `${absHours}h ${absMinutes}m`;
+            } else if (absMinutes > 0) {
+                return `${absMinutes}m ${absSeconds}s`;
+            } else {
+                return `${absSeconds}s`;
+            }
         }
     }
 
@@ -663,87 +829,83 @@
     // Segment length tracking based on selection changes
     let selectedSegmentIds = new Set();
 
+    // Debug-Modus (auf false setzen für Produktion)
+    const DEBUG_MODE = false;
+    
+    // Optimierte Debug-Log Funktion
+    function debugLog(...args) {
+        if (DEBUG_MODE) console.log('[WECM]', ...args);
+    }
+    
     function trackSegmentEdits() {
         try {
-            console.log('[WECM] Setting up segment tracking...');
+            // Setup segment tracking
 
             // Handler function for selection changes
             const handleSelectionChange = function() {
                 try {
-                    console.log('[WECM] Selection changed event triggered!');
 
-                    // Get selected features using the recommended WME API
+                    // Get selected features - use W.selectionManager
                     let selectedFeatures = [];
                     try {
-                        if (W && W.selectionManager) {
-                            // Use getSelectedWMEFeatures() as recommended by WME
-                            if (typeof W.selectionManager.getSelectedWMEFeatures === 'function') {
+                        if (typeof W !== 'undefined' && W.selectionManager) {
+                            // Use new method if available, fallback to old one
+                            if (W.selectionManager.getSelectedWMEFeatures) {
                                 selectedFeatures = W.selectionManager.getSelectedWMEFeatures();
-                            } else {
+                            } else if (W.selectionManager.getSelectedFeatures) {
                                 selectedFeatures = W.selectionManager.getSelectedFeatures();
                             }
-                            console.log(`[WECM] Got ${selectedFeatures.length} selected features`);
                         }
+                        if (!selectedFeatures || selectedFeatures.length === 0) return;
                     } catch (error) {
                         console.warn('[WECM] Could not get selected features:', error);
                         return;
                     }
 
-                        // Validiere dass selectedFeatures ein Array ist
-                        if (!selectedFeatures || !Array.isArray(selectedFeatures)) {
-                            console.warn('[WECM] Invalid selectedFeatures in selection-changed event');
-                            return;
-                        }
-
-                        const currentSegmentIds = new Set();
-
-                        selectedFeatures.forEach((feature, index) => {
-                            try {
-                                // WME Feature objects have model property with the actual data
-                                const model = feature.model || feature;
-
-                                // Check if this is a segment (use featureType instead of type)
-                                if (!model || model.featureType !== 'segment') {
-                                    return;
-                                }
-
-                                const segmentId = model.id;
-                                if (!segmentId) {
-                                    console.warn('[WECM] Segment has no ID');
-                                    return;
-                                }
-
-                                currentSegmentIds.add(segmentId);
-
-                                // Calculate and cache segment length if not already cached
-                                // Note: We only CACHE the length here, not add it to totals
-                                // Totals are updated only when segments are actually saved
-                                if (!segmentLengthCache.has(segmentId)) {
-                                    console.log(`[WECM] New segment selected: ${segmentId}`);
-
-                                    const segmentLength = calculateSegmentLength(model);
-
-                                    if (segmentLength > 0) {
-                                        // Only cache the length, don't add to totals yet
-                                        segmentLengthCache.set(segmentId, segmentLength);
-                                        console.log(`[WECM] ✓ Segment ${segmentId} cached (${formatDistance(segmentLength, 3)})`);
-                                        console.log(`[WECM]   Will be counted when saved`);
-                                    } else {
-                                        console.warn(`[WECM] Segment ${segmentId} has zero length, not cached`);
-                                    }
-                                } else {
-                                    console.log(`[WECM] Segment ${segmentId} already in cache (${formatDistance(segmentLengthCache.get(segmentId), 3)})`);
-                                }
-                            } catch (featureError) {
-                                console.error(`[WECM] Error processing feature in selection:`, featureError);
-                            }
-                        });
-
-                        selectedSegmentIds = currentSegmentIds;
-
-                    } catch (handlerError) {
-                        console.error('[WECM] Error in selection-changed handler:', handlerError);
+                    // Validiere dass selectedFeatures ein Array ist
+                    if (!selectedFeatures || !Array.isArray(selectedFeatures)) {
+                        console.warn('[WECM] Invalid selectedFeatures');
+                        return;
                     }
+
+                    const currentSegmentIds = new Set();
+
+                    selectedFeatures.forEach((feature) => {
+                        try {
+                            // WME Feature objects have model property with the actual data
+                            const model = feature.model || feature;
+                            const featureType = model?.featureType || model?.type;
+
+                            // Check if this is a segment
+                            if (!model || (featureType !== 'segment' && featureType !== 'segments')) {
+                                return;
+                            }
+
+                            const segmentId = model.id || model.attributes?.id;
+                            if (!segmentId) {
+                                console.warn('[WECM] Segment has no ID');
+                                return;
+                            }
+
+                            currentSegmentIds.add(segmentId);
+
+                            // Calculate and cache segment length if not already cached
+                            if (!segmentLengthCache.has(segmentId)) {
+                                const segmentLength = calculateSegmentLength(model);
+                                if (segmentLength > 0) {
+                                    segmentLengthCache.set(segmentId, segmentLength);
+                                }
+                            }
+                        } catch (featureError) {
+                            console.error(`[WECM] Error processing feature in selection:`, featureError);
+                        }
+                    });
+
+                    selectedSegmentIds = currentSegmentIds;
+
+                } catch (handlerError) {
+                    console.error('[WECM] Error in selection-changed handler:', handlerError);
+                }
             };
 
             // Register event handler using SDK Events
@@ -752,347 +914,124 @@
                 eventHandler: handleSelectionChange
             });
 
-            // Also register directly on W.selectionManager as fallback
-            if (W && W.selectionManager && W.selectionManager.events) {
-                W.selectionManager.events.register('selectionchanged', null, handleSelectionChange);
-                console.log('[WECM] ✓ Registered direct selectionManager event listener');
-            }
-
-            console.log('[WECM] ✓ Segment tracking setup complete');
-
-            // Track when segments are saved/edited
-            sdk.Events.on({
-                eventName: 'wme-save-finished',
-                eventHandler: function(result) {
-                    try {
-                        // Log save event received
-                        console.log('[WECM] ========================================');
-                        console.log('[WECM] Save finished event received');
-                        console.log(`[WECM] Save result: ${result && result.success ? 'success' : 'unknown'}`);
-
-                        // Log cache state before processing
-                        console.log(`[WECM] Cache before save: ${segmentLengthCache.size} segments`);
-                        if (segmentLengthCache.size > 0) {
-                            console.log(`[WECM] Cached segment IDs: ${Array.from(segmentLengthCache.keys()).join(', ')}`);
-                        }
-
-                        // Add cached segment lengths to session totals (only on successful save)
-                        if (segmentLengthCache.size > 0) {
-                            let savedLength = 0;
-                            segmentLengthCache.forEach((length, segmentId) => {
-                                savedLength += length;
-                                console.log(`[WECM] Adding segment ${segmentId}: ${formatDistance(length, 3)}`);
-                            });
-
-                            editedSegmentLength += savedLength;
-                            sessionKilometers += savedLength;
-
-                            console.log(`[WECM] ✓ Added ${formatDistance(savedLength, 3)} from ${segmentLengthCache.size} segments`);
-                        }
-
-                        // Clear cache after save to allow re-tracking of modified segments
-                        segmentLengthCache.clear();
-
-                        // Validate cache was cleared completely
-                        if (segmentLengthCache.size === 0) {
-                            console.log('[WECM] ✓ Cache cleared successfully after save');
-                            console.log('[WECM] ✓ Segments can now be re-tracked on next selection');
-                        } else {
-                            console.error('[WECM] ✗ Cache clear failed, forcing clear');
-                            segmentLengthCache = new Map();
-                            if (segmentLengthCache.size === 0) {
-                                console.log('[WECM] ✓ Cache force-cleared successfully');
-                                console.log('[WECM] ✓ Segments can now be re-tracked on next selection');
-                            }
-                        }
-
-                        // Log current session totals
-                        console.log(`[WECM] Current session totals after save:`);
-                        console.log(`[WECM]   editedSegmentLength: ${formatDistance(editedSegmentLength, 3)}`);
-                        console.log(`[WECM]   sessionKilometers: ${formatDistance(sessionKilometers, 3)}`);
-                        console.log(`[WECM]   Cache size: ${segmentLengthCache.size} segments`);
-                        console.log('[WECM] ========================================');
-
-                    } catch (saveError) {
-                        console.error('[WECM] ✗ Error in wme-save-finished handler:', saveError);
-                        console.error('[WECM]   Error name:', saveError.name);
-                        console.error('[WECM]   Error message:', saveError.message);
-                        console.log('[WECM] ========================================');
-                    }
-                }
-            });
-
-            console.log('[WECM] ✓ Segment tracking initialized successfully');
+            log('Segment tracking initialized');
 
         } catch (error) {
             console.error('[WECM] ✗ Failed to initialize segment tracking:', error);
-            console.error('[WECM]   Error details:', error.message);
         }
     }
-
-    // Convert geometry to GeoJSON format with multiple fallback strategies
-    function convertToGeoJSON(geometry, segmentId) {
+    
+    // Handler für Segment-Längen beim Speichern (wird in init() registriert)
+    function handleSegmentSaveForLength(result) {
         try {
-            // Validierung: Prüfe ob Geometrie vorhanden ist
-            if (!geometry) {
-                console.warn(`[WECM] No geometry provided for conversion (segment ${segmentId})`);
-                return null;
+            // Add cached segment lengths to session totals (nur bei erfolgreichem Save)
+            if (result?.success && segmentLengthCache.size > 0) {
+                let savedLength = 0;
+                segmentLengthCache.forEach((length) => {
+                    savedLength += length;
+                });
+
+                editedSegmentLength += savedLength;
+                sessionKilometers += savedLength;
             }
 
-            // Strategie 1: Bereits GeoJSON-Format?
-            if (geometry.type && geometry.coordinates) {
-                // Validiere GeoJSON-Struktur
-                if ((geometry.type === 'LineString' || geometry.type === 'MultiLineString') &&
-                    Array.isArray(geometry.coordinates) && geometry.coordinates.length > 0) {
-                    console.log(`[WECM] Geometry already in GeoJSON format for segment ${segmentId}`);
-                    return geometry;
-                }
-            }
+            // Cache immer leeren
+            segmentLengthCache.clear();
 
-            // Strategie 2: OpenLayers Geometrie mit WME SDK Konverter
-            if (geometry.getVertices && typeof geometry.getVertices === 'function') {
-                console.log(`[WECM] Detected OpenLayers geometry for segment ${segmentId}`);
-
-                // Versuche WME SDK Konverter
-                if (typeof W !== 'undefined' && W.userscripts && W.userscripts.toGeoJSONGeometry) {
-                    try {
-                        const geoJSON = W.userscripts.toGeoJSONGeometry(geometry);
-                        if (geoJSON && geoJSON.coordinates) {
-                            console.log(`[WECM] Successfully converted using W.userscripts.toGeoJSONGeometry for segment ${segmentId}`);
-                            return geoJSON;
-                        }
-                    } catch (error) {
-                        console.warn(`[WECM] W.userscripts.toGeoJSONGeometry failed for segment ${segmentId}:`, error);
-                    }
-                }
-
-                // Strategie 3: Manuelle Konvertierung von OpenLayers zu GeoJSON
-                try {
-                    const vertices = geometry.getVertices();
-                    if (vertices && Array.isArray(vertices) && vertices.length > 0) {
-                        console.log(`[WECM] Attempting manual conversion from OpenLayers for segment ${segmentId}`);
-
-                        // Konvertiere Vertices zu WGS84 Koordinaten
-                        const coordinates = vertices.map(vertex => {
-                            // Prüfe ob Vertex valide Koordinaten hat
-                            if (vertex && typeof vertex.x === 'number' && typeof vertex.y === 'number') {
-                                // OpenLayers verwendet Web Mercator (EPSG:900913), konvertiere zu WGS84 (EPSG:4326)
-                                if (typeof OpenLayers !== 'undefined' && OpenLayers.LonLat && OpenLayers.Projection) {
-                                    try {
-                                        const lonLat = new OpenLayers.LonLat(vertex.x, vertex.y)
-                                            .transform(
-                                                new OpenLayers.Projection("EPSG:900913"),
-                                                new OpenLayers.Projection("EPSG:4326")
-                                            );
-                                        return [lonLat.lon, lonLat.lat];
-                                    } catch (error) {
-                                        console.warn(`[WECM] OpenLayers transform failed for vertex, using raw coordinates:`, error);
-                                        // Fallback: Verwende rohe Koordinaten (möglicherweise bereits in WGS84)
-                                        return [vertex.x, vertex.y];
-                                    }
-                                } else {
-                                    // OpenLayers nicht verfügbar, verwende rohe Koordinaten
-                                    console.warn(`[WECM] OpenLayers not available, using raw coordinates for segment ${segmentId}`);
-                                    return [vertex.x, vertex.y];
-                                }
-                            }
-                            return null;
-                        }).filter(coord => coord !== null);
-
-                        // Validiere konvertierte Koordinaten
-                        if (coordinates.length >= 2) {
-                            const geoJSON = {
-                                type: 'LineString',
-                                coordinates: coordinates
-                            };
-                            console.log(`[WECM] Manual conversion successful for segment ${segmentId}, ${coordinates.length} points`);
-                            return geoJSON;
-                        } else {
-                            console.warn(`[WECM] Insufficient coordinates after conversion for segment ${segmentId}: ${coordinates.length} points`);
-                        }
-                    }
-                } catch (error) {
-                    console.warn(`[WECM] Manual conversion failed for segment ${segmentId}:`, error);
-                }
-            }
-
-            // Strategie 4: Direkter Zugriff auf coordinates Property (falls vorhanden)
-            if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
-                console.log(`[WECM] Found coordinates array directly on geometry for segment ${segmentId}`);
-                // Versuche Typ zu erraten basierend auf Struktur
-                if (geometry.coordinates.length >= 2) {
-                    // Prüfe ob es ein Array von Koordinaten-Paaren ist
-                    if (Array.isArray(geometry.coordinates[0]) && geometry.coordinates[0].length >= 2) {
-                        return {
-                            type: 'LineString',
-                            coordinates: geometry.coordinates
-                        };
-                    }
-                }
-            }
-
-            // Keine erfolgreiche Konvertierung möglich
-            console.warn(`[WECM] Unable to convert geometry to GeoJSON for segment ${segmentId}`);
-            return null;
-
-        } catch (error) {
-            console.error(`[WECM] Error in convertToGeoJSON for segment ${segmentId}:`, error);
-            return null;
+        } catch (saveError) {
+            console.error('[WECM] Error in save handler:', saveError);
+            segmentLengthCache.clear();
         }
     }
 
     // Calculate accurate segment length using geometry - IMPROVED VERSION
+    // Web Mercator Konstante für Koordinaten-Transformation
+    const WEB_MERCATOR_CONST = 20037508.34;
+    
+    // Calculate accurate segment length using geometry
     function calculateSegmentLength(feature) {
         try {
-            // Handle both feature objects and model objects
             const segmentId = feature.id;
+            if (!segmentId) return 0;
 
-            if (!segmentId) {
-                console.warn('[WECM] Invalid feature object provided - no ID found');
-                return 0;
-            }
-
-            console.log(`[WECM] ======================================== `);
-            console.log(`[WECM] Processing segment ${segmentId}`);
-
-            // Try to get segment from W.model first (most reliable)
+            // Get segment using SDK
             let segment = null;
-            if (typeof W !== 'undefined' && W.model && W.model.segments) {
-                segment = W.model.segments.getObjectById(segmentId);
-            }
-
-            // Fallback to SDK DataModel
-            if (!segment) {
-                try {
-                    segment = sdk.DataModel.Segments.getById({ segmentId: segmentId });
-                } catch (error) {
-                    console.warn(`[WECM] Could not get segment from DataModel:`, error);
-                }
-            }
-
-            if (!segment || !segment.geometry) {
-                console.warn(`[WECM] ✗ No segment or geometry found for ${segmentId}`);
-                console.log(`[WECM] ========================================`);
+            try {
+                segment = sdk.DataModel.Segments.getById({ segmentId });
+            } catch (error) {
                 return 0;
             }
+
+            if (!segment?.geometry) return 0;
 
             const geometry = segment.geometry;
-            console.log(`[WECM] ✓ Got geometry for segment ${segmentId}`);
-
-            // Calculate length directly from OpenLayers geometry
             let totalLength = 0;
 
-            // Always use vertices for accurate geodetic calculation
-            // Note: geometry.getLength() returns length in projection units, not meters!
+            // Use vertices for accurate geodetic calculation
             if (geometry.getVertices && typeof geometry.getVertices === 'function') {
                 const vertices = geometry.getVertices();
                 if (vertices && vertices.length >= 2) {
-                    console.log(`[WECM] Calculating from ${vertices.length} vertices`);
-
                     for (let i = 1; i < vertices.length; i++) {
                         const p1 = vertices[i - 1];
                         const p2 = vertices[i];
 
                         if (p1 && p2 && typeof p1.x === 'number' && typeof p1.y === 'number') {
                             // Transform from Web Mercator to WGS84
-                            const lon1 = p1.x * 180 / 20037508.34;
-                            const lat1 = (Math.atan(Math.exp(p1.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
-                            const lon2 = p2.x * 180 / 20037508.34;
-                            const lat2 = (Math.atan(Math.exp(p2.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
+                            const lon1 = p1.x * 180 / WEB_MERCATOR_CONST;
+                            const lat1 = (Math.atan(Math.exp(p1.y * Math.PI / WEB_MERCATOR_CONST)) * 360 / Math.PI) - 90;
+                            const lon2 = p2.x * 180 / WEB_MERCATOR_CONST;
+                            const lat2 = (Math.atan(Math.exp(p2.y * Math.PI / WEB_MERCATOR_CONST)) * 360 / Math.PI) - 90;
 
-                            // Calculate distance using Haversine formula
                             totalLength += calculateDistance(lat1, lon1, lat2, lon2);
                         }
                     }
-                    console.log(`[WECM] ✓ Calculated from vertices: ${formatDistance(totalLength, 3)}`);
-                } else {
-                    console.warn(`[WECM] ✗ Insufficient vertices: ${vertices ? vertices.length : 0}`);
                 }
             }
-            // Last fallback: Try GeoJSON coordinates
+            // Fallback: GeoJSON coordinates
             else if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
-                console.log(`[WECM] Using GeoJSON coordinates`);
-                const geoJSON = { type: 'LineString', coordinates: geometry.coordinates };
-                totalLength = calculateGeometryLength(geoJSON);
-                console.log(`[WECM] ✓ Calculated from GeoJSON: ${formatDistance(totalLength, 3)}`);
-            }
-            else {
-                console.warn(`[WECM] ✗ Unknown geometry format for segment ${feature.id}`);
+                totalLength = calculateGeometryLength({ type: 'LineString', coordinates: geometry.coordinates });
             }
 
-            console.log(`[WECM] ✓ Final length: ${formatDistance(totalLength, 3)}`);
-            console.log(`[WECM] ========================================`);
             return totalLength;
 
         } catch (error) {
-            console.error(`[WECM] ✗ Error calculating segment length:`, error);
-            console.log(`[WECM] ========================================`);
+            console.error('[WECM] Error calculating segment length:', error);
             return 0;
         }
     }
 
     // Calculate geometry length for different geometry types
     function calculateGeometryLength(geometry) {
-        if (!geometry || !geometry.type || !geometry.coordinates) {
-            console.warn('[WECM] Invalid geometry provided to calculateGeometryLength');
-            return 0;
-        }
-
-        let totalLength = 0;
+        if (!geometry?.type || !geometry?.coordinates) return 0;
 
         if (geometry.type === 'LineString') {
-            // Single LineString - calculate directly
-            totalLength = calculateLineStringLength(geometry.coordinates);
+            return calculateLineStringLength(geometry.coordinates);
         } else if (geometry.type === 'MultiLineString') {
-            // Multiple LineStrings - iterate and sum
-            geometry.coordinates.forEach(lineCoords => {
-                totalLength += calculateLineStringLength(lineCoords);
-            });
-        } else {
-            console.warn(`[WECM] Unsupported geometry type: ${geometry.type}`);
-            return 0;
+            return geometry.coordinates.reduce((sum, lineCoords) => 
+                sum + calculateLineStringLength(lineCoords), 0);
         }
-
-        return totalLength;
+        return 0;
     }
 
     // Calculate length of a LineString coordinate array
     function calculateLineStringLength(coordinates) {
-        // Prüfe, dass coordinates Array mindestens 2 Punkte enthält
-        if (!coordinates || !Array.isArray(coordinates) || coordinates.length < 2) {
-            console.warn('[WECM] Invalid coordinates array: must have at least 2 points');
-            return 0;
-        }
+        if (!coordinates?.length || coordinates.length < 2) return 0;
 
         let length = 0;
         for (let i = 1; i < coordinates.length; i++) {
-            // Validiere, dass jeder Punkt ein Array mit [lon, lat] ist
             const prevPoint = coordinates[i-1];
             const currPoint = coordinates[i];
 
-            if (!Array.isArray(prevPoint) || prevPoint.length < 2) {
-                console.warn(`[WECM] Invalid coordinate point at index ${i-1}: expected [lon, lat] array`);
-                continue;
-            }
+            if (!Array.isArray(prevPoint) || !Array.isArray(currPoint) ||
+                prevPoint.length < 2 || currPoint.length < 2) continue;
 
-            if (!Array.isArray(currPoint) || currPoint.length < 2) {
-                console.warn(`[WECM] Invalid coordinate point at index ${i}: expected [lon, lat] array`);
-                continue;
-            }
-
-            // Extrahiere Koordinaten korrekt: [lon, lat] = coordinates[i]
             const [lon1, lat1] = prevPoint;
             const [lon2, lat2] = currPoint;
 
-            // Validiere dass Koordinaten Zahlen sind
-            if (typeof lon1 !== 'number' || typeof lat1 !== 'number' ||
-                typeof lon2 !== 'number' || typeof lat2 !== 'number') {
-                console.warn(`[WECM] Invalid coordinate values at index ${i-1} or ${i}: expected numbers`);
-                continue;
+            if (typeof lon1 === 'number' && typeof lat1 === 'number' &&
+                typeof lon2 === 'number' && typeof lat2 === 'number') {
+                length += calculateDistance(lat1, lon1, lat2, lon2);
             }
-
-            // Übergebe Koordinaten in korrekter Reihenfolge an calculateDistance (lat, lon, lat, lon)
-            length += calculateDistance(lat1, lon1, lat2, lon2);
         }
         return length;
     }
@@ -1119,62 +1058,36 @@
                 // Beta WME, as of 4/25/2023
                     $('#toolbar > div > div.secondary-toolbar > div:nth-child(1)').after($outputElemContainer);
                 }
-                $outputElem.tooltip({
-                    placement: 'auto top',
-                    delay: { show: 100, hide: 100 },
-                    html: true,
-                    template: '<div class="tooltip wecm-tooltip" role="tooltip"><div class="tooltip-arrow"></div>'
-                        + '<div class="wecm-tooltip-header"><b></b></div>'
-                        + '<div class="wecm-tooltip-body tooltip-inner""></div></div>'
-                });
+                // Custom tooltip implementation (kompatibel mit jQuery UI)
+                initCustomTooltip($outputElem);
 
                 // Add real-time counter element if it doesn't exist
                 if ($('#wecm-realtime-counter').length === 0) {
                     const $realtimeContainer = $('<div>', {
                         class: 'toolbar-button',
-                        style: 'font-weight: bold; font-size: 14px; border-radius: 10px; margin-left: 4px; background-color: rgba(33, 150, 243, 0.1); border: 1px solid rgba(33, 150, 243, 0.3);'
+                        style: 'font-weight: bold; font-size: 14px; border-radius: 10px; margin-left: 4px; background-color: rgba(33, 150, 243, 0.1); border: 1px solid rgba(33, 150, 243, 0.3); width: 110px; display: inline-block;'
                     });
                     const $realtimeInnerDiv = $('<div>', {
                         class: 'item-container',
-                        style: 'padding-left: 8px; padding-right: 8px; cursor: default;'
+                        style: 'padding-left: 8px; padding-right: 8px; cursor: default; display: flex; align-items: center; justify-content: center;'
                     });
 
-                    // Get localized tooltip text for real-time counter
-                    const lang = navigator.language.toLowerCase();
-                    const isEnglish = lang.startsWith('en');
-                    const isGerman = lang.startsWith('de');
-                    const isFrench = lang.startsWith('fr');
-                    const isSpanish = lang.startsWith('es');
-                    const isItalian = lang.startsWith('it');
-                    const isDutch = lang.startsWith('nl');
-                    const isFinnish = lang.startsWith('fi');
-
-                    const realtimeTooltip = isEnglish ? 'Current session time (updated every second)' :
-                                          isGerman ? 'Aktuelle Session-Zeit (wird jede Sekunde aktualisiert)' :
-                                          isFrench ? 'Temps de session actuel (mis à jour chaque seconde)' :
-                                          isSpanish ? 'Tiempo de sesión actual (actualizado cada segundo)' :
-                                          isItalian ? 'Tempo sessione corrente (aggiornato ogni secondo)' :
-                                          isDutch ? 'Huidige sessietijd (elke seconde bijgewerkt)' :
-                                          isFinnish ? 'Nykyinen istuntoaika (päivitetään joka sekunti)' : 'Current session time (updated every second)';
+                    // Use centralized localization
+                    const realtimeTexts = getLocalizedText();
+                    const realtimeTooltip = realtimeTexts.sessionTime;
 
                     $realtimeCounterElem = $('<span>', {
                         id: 'wecm-realtime-counter',
-                        style: 'color: #2196F3; text-decoration: none;',
+                        style: `color: ${timerColor}; text-decoration: none; display: inline-block; min-width: 60px; text-align: center;`,
                         title: realtimeTooltip
                     });
 
                     // Add pause button next to timer
-                    const pauseTooltip = isEnglish ? 'Pause/Resume timer' :
-                                        isGerman ? 'Timer pausieren/fortsetzen' :
-                                        isFrench ? 'Mettre en pause/Reprendre le minuteur' :
-                                        isSpanish ? 'Pausar/Reanudar temporizador' :
-                                        isItalian ? 'Pausa/Riprendi timer' :
-                                        isDutch ? 'Timer pauzeren/hervatten' :
-                                        isFinnish ? 'Keskeytä/Jatka ajastinta' : 'Pause/Resume timer';
+                    const pauseTooltip = realtimeTexts.pauseTimeTracking;
 
                     const $pauseButton = $('<button>', {
                         id: 'wecm-pause-button',
-                        style: 'background: none; border: none; cursor: pointer; font-size: 16px; padding: 0 4px; margin-left: 4px; opacity: 0.7; transition: opacity 0.2s;',
+                        style: 'background: none; border: none; cursor: pointer; font-size: 16px; padding: 0; margin-left: 4px; opacity: 0.7; transition: opacity 0.2s; display: flex; align-items: center; justify-content: center;',
                         title: pauseTooltip,
                         html: '⏸️'
                     });
@@ -1201,6 +1114,11 @@
                     // Set initial button state based on timeTrackingPaused
                     $pauseButton.html(timeTrackingPaused ? '▶️' : '⏸️');
                     $pauseButton.css('opacity', timeTrackingPaused ? '1' : '0.7');
+
+                    // Set initial visibility based on timeTrackingVisible setting
+                    if (!timeTrackingVisible) {
+                        $realtimeContainer.hide();
+                    }
 
                     // Initial update
                     updateRealtimeCounter();
@@ -1251,9 +1169,6 @@
             const totalMapEdits = profile.editCountByType.segments + profile.editCountByType.venues;
             const totalClosures = profile.editCountByType.updateRequests + profile.editCountByType.placeUpdateRequests + profile.editCountByType.mapProblems;
 
-            // Session-Statistiken
-            const editedSegmentKm = editedSegmentLength.toFixed(1);
-
             // Get localized text
             const texts = getLocalizedText();
 
@@ -1276,6 +1191,9 @@
             const totalClosuresText = `<li>${texts.totalClosures}:&nbsp;${totalClosures.toLocaleString()}</li>`;
 
             // Session-Statistiken
+            const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
+            const sessionTimeFormatted = formatSessionTime(currentSessionTime);
+            const sessionTimeText = `<li>${texts.sessionTime}:&nbsp;${sessionTimeFormatted}</li>`;
             const editedSegmentText = editedSegmentLength > 0 ? `<li>${texts.segmentsEdited}:&nbsp;${formatDistance(editedSegmentLength, 1)}</li>` : '';
 
             let warningText = '';
@@ -1301,7 +1219,7 @@
                 urCountText}${
                 purCountText}${
                 mpCountText}${
-                totalClosuresText}</ul>${editedSegmentText ? `<strong>📏 ${texts.sessionInfo}:</strong><ul>${editedSegmentText}</ul>` : ''}${warningText}`);
+                totalClosuresText}</ul>${sessionTimeText || editedSegmentText ? `<strong>📏 ${texts.sessionInfo}:</strong><ul>${sessionTimeText}${editedSegmentText}</ul>` : ''}${warningText}`);
             lastProfile = profile;
         });
     }
@@ -1370,13 +1288,35 @@
             <div id="wecm-time-tracking-tab" style="padding: 15px;">
                 <div style="margin-bottom: 20px;">
                     <label style="display: flex; align-items: center; font-weight: bold; margin-bottom: 10px;">
+                        <input type="checkbox" id="wecm-show-time-checkbox" style="margin-right: 8px;" ${timeTrackingVisible ? 'checked' : ''}>
+                        ${texts.showTimeDisplay}
+                    </label>
+
+                    <label style="display: flex; align-items: center; font-weight: bold; margin-bottom: 10px;">
                         <input type="checkbox" id="wecm-pause-tracking-checkbox" style="margin-right: 8px;" ${timeTrackingPaused ? 'checked' : ''}>
                         ${texts.pauseTimeTracking}
                     </label>
 
                     <label style="display: flex; align-items: center; font-weight: bold; margin-bottom: 10px;">
-                        <input type="checkbox" id="wecm-show-time-checkbox" style="margin-right: 8px;" ${timeTrackingVisible ? 'checked' : ''}>
-                        ${texts.showTimeDisplay}
+                        <input type="checkbox" id="wecm-leading-zeros-checkbox" style="margin-right: 8px;" ${useLeadingZeros ? 'checked' : ''}>
+                        ${texts.useLeadingZeros}
+                    </label>
+
+                    <label style="display: flex; align-items: center; font-weight: bold; margin-bottom: 10px;">
+                        <span style="margin-right: 8px;">${texts.timerColorLabel}:</span>
+                        <input type="color" id="wecm-timer-color-picker" value="${timerColor}" style="cursor: pointer; width: 50px; height: 25px; border: 1px solid #ccc; border-radius: 3px;">
+                    </label>
+
+                    <label style="display: flex; align-items: center; font-weight: bold; margin-bottom: 10px;">
+                        <span style="margin-right: 8px;">${texts.timerUpdateInterval}:</span>
+                        <select id="wecm-timer-interval-select" style="padding: 4px 8px; border: 1px solid #ccc; border-radius: 3px; cursor: pointer;">
+                            <option value="1000" ${timerUpdateInterval === 1000 ? 'selected' : ''}>1s</option>
+                            <option value="2000" ${timerUpdateInterval === 2000 ? 'selected' : ''}>2s</option>
+                            <option value="5000" ${timerUpdateInterval === 5000 ? 'selected' : ''}>5s</option>
+                            <option value="10000" ${timerUpdateInterval === 10000 ? 'selected' : ''}>10s</option>
+                            <option value="30000" ${timerUpdateInterval === 30000 ? 'selected' : ''}>30s</option>
+                            <option value="60000" ${timerUpdateInterval === 60000 ? 'selected' : ''}>1min</option>
+                        </select>
                     </label>
                 </div>
 
@@ -1414,7 +1354,7 @@
                             <tr>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${texts.date}</th>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${texts.duration}</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${isImperialUnits() ? 'Miles' : 'Kilometer'}</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${isImperialUnits() ? texts.miles : texts.kilometers}</th>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center; width: 40px;"></th>
                             </tr>
                         </thead>
@@ -1470,14 +1410,54 @@
             // Sofort die Sichtbarkeit der Zeit-Anzeige aktualisieren - kompletten Container
             const $realtimeContainer = $realtimeCounterElem ? $realtimeCounterElem.closest('.toolbar-button') : null;
             if ($realtimeContainer) {
+                // Cache invalidieren bei Sichtbarkeitsänderung
+                $cachedRealtimeContainer = null;
+                
                 if (timeTrackingVisible) {
                     $realtimeContainer.show();
+                    // Timer-Intervall wieder starten
+                    if (!realtimeUpdateInterval) {
+                        realtimeUpdateInterval = setInterval(updateRealtimeCounter, timerUpdateInterval);
+                    }
                 } else {
                     $realtimeContainer.hide();
+                    // Timer-Intervall vollständig stoppen um Ressourcen zu sparen
+                    if (realtimeUpdateInterval) {
+                        clearInterval(realtimeUpdateInterval);
+                        realtimeUpdateInterval = null;
+                    }
                 }
             }
 
             log(`Zeit-Anzeige ${timeTrackingVisible ? 'eingeblendet' : 'ausgeblendet'}`);
+        });
+
+        tabContent.find('#wecm-leading-zeros-checkbox').on('change', function() {
+            useLeadingZeros = $(this).is(':checked');
+            saveTimeTrackingSettings();
+            updateRealtimeCounter(); // Sofort aktualisieren
+            log(`Führende Nullen ${useLeadingZeros ? 'aktiviert' : 'deaktiviert'}`);
+        });
+
+        tabContent.find('#wecm-timer-color-picker').on('change', function() {
+            timerColor = $(this).val();
+            saveTimeTrackingSettings();
+            // Farbe sofort anwenden
+            if ($realtimeCounterElem) {
+                $realtimeCounterElem.css('color', timerColor);
+            }
+            log(`Timer-Farbe geändert zu ${timerColor}`);
+        });
+
+        tabContent.find('#wecm-timer-interval-select').on('change', function() {
+            timerUpdateInterval = parseInt($(this).val());
+            saveTimeTrackingSettings();
+            // Intervall neu starten
+            if (realtimeUpdateInterval) {
+                clearInterval(realtimeUpdateInterval);
+                realtimeUpdateInterval = setInterval(updateRealtimeCounter, timerUpdateInterval);
+            }
+            log(`Timer-Intervall geändert zu ${timerUpdateInterval}ms`);
         });
 
         tabContent.find('#wecm-save-time-btn').on('click', function() {
@@ -1679,6 +1659,47 @@
         userName = sdk.State.getUserInfo().userName;
 
         GM_addStyle(`
+            /* Custom Tooltip Styling - Dark Theme */
+            #wecm-custom-tooltip {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            }
+            #wecm-custom-tooltip li {
+                text-align: left;
+                margin: 4px 0;
+                padding-left: 0;
+                color: #e0e0e0;
+            }
+            #wecm-custom-tooltip ul {
+                margin: 8px 0;
+                padding-left: 20px;
+                list-style: disc;
+                list-style-position: outside;
+                text-align: left;
+            }
+            #wecm-custom-tooltip strong {
+                color: #64B5F6;
+                display: block;
+                margin-top: 12px;
+                margin-bottom: 6px;
+                font-size: 14px;
+                text-align: center;
+            }
+            #wecm-custom-tooltip .wecm-warning {
+                border-radius: 6px;
+                padding: 6px 10px;
+                margin-top: 10px;
+                margin-bottom: 5px;
+            }
+            #wecm-custom-tooltip .wecm-warning.yellow {
+                background-color: rgba(255, 235, 59, 0.9);
+                color: #333;
+            }
+            #wecm-custom-tooltip .wecm-warning.red {
+                background-color: rgba(244, 67, 54, 0.9);
+                color: white;
+            }
+
+            /* Legacy tooltip classes (für Kompatibilität) */
             .wecm-tooltip li {text-align: left; margin: 2px 0;}
             .wecm-tooltip ul {margin: 5px 0; padding-left: 20px;}
             .wecm-tooltip strong {color: #2196F3; display: block; margin-top: 8px; margin-bottom: 4px;}
@@ -1730,11 +1751,6 @@
                 transition: all 0.3s ease;
             }
 
-            #wecm-realtime-counter:hover {
-                color: #1976D2 !important;
-                transform: scale(1.05);
-            }
-
             /* Animation for counter updates */
             @keyframes pulse {
                 0% { opacity: 1; }
@@ -1761,7 +1777,7 @@
                 const { tabLabel, tabPane } = await sdk.Sidebar.registerScriptTab();
 
                 // Tab-Label mit Emoji setzen
-                tabLabel.textContent = '📊';
+                tabLabel.textContent = 'ECM 📊';
                 tabLabel.title = texts.timeTracking;
 
                 // Tab-Inhalt hinzufügen
@@ -1790,24 +1806,31 @@
         // Segment edit tracking setup
         trackSegmentEdits();
 
-        // Start real-time counter update interval (update every second)
+        // Start real-time counter update interval
         if (realtimeUpdateInterval) {
             clearInterval(realtimeUpdateInterval);
         }
-        realtimeUpdateInterval = setInterval(updateRealtimeCounter, 1000);
+        realtimeUpdateInterval = setInterval(updateRealtimeCounter, timerUpdateInterval);
 
-        sdk.Events.on({ eventName: 'wme-save-finished', eventHandler: onSaveFinished });
-        // Update the edit count first time.
+        // Konsolidierter Save-Handler für alle Save-bezogenen Aktionen
+        sdk.Events.on({ 
+            eventName: 'wme-save-finished', 
+            eventHandler: onSaveFinished 
+        });
+        
+        // Update the edit count first time
         updateEditCount();
         log('Initialized with extended statistics including session tracking, real-time counter and time tracking tab.');
     }
 
     function onSaveFinished(result) {
-        if (result.success) {
+        // Segment-Längen verarbeiten (unabhängig vom Erfolg für Cache-Clearing)
+        handleSegmentSaveForLength(result);
+        
+        if (result?.success) {
             updateEditCount();
 
             // Automatische Zeit-Speicherung beim erfolgreichen WME-Speichern
-            // Nur speichern wenn Zeit-Tracking nicht pausiert ist
             if (!timeTrackingPaused) {
                 saveCurrentSessionTime();
             }
