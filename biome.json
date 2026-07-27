@@ -40,6 +40,9 @@
 					"fix": "safe",
 					"level": "warn",
 					"options": {}
+				},
+				"noRedundantUseStrict": {
+					"level": "off"
 				}
 			}
 		}

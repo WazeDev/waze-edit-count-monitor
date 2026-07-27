@@ -19,7 +19,7 @@
 // @downloadURL https://update.greasyfork.org/scripts/40313/Waze%20Edit%20Count%20Monitor.user.js
 // @updateURL https://update.greasyfork.org/scripts/40313/Waze%20Edit%20Count%20Monitor.meta.js
 // ==/UserScript==
-// import { UserProfile, WmeSDK, Selection, Segment } from "wme-sdk-typings";
+// import type { UserProfile, WmeSDK, Segment } from "wme-sdk-typings";
 // 
 /* global bootstrap */
 (async function editCountMonitor() {
@@ -1038,16 +1038,6 @@
         }
     }
     // Hilfsfunktion zur Berechnung der Distanz zwischen zwei Punkten (Haversine-Formel)
-    function _calculateDistance(lat1, lon1, lat2, lon2) {
-        const R = 6371; // Erdradius in km
-        const dLat = (lat2 - lat1) * Math.PI / 180;
-        const dLon = (lon2 - lon1) * Math.PI / 180;
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-                Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        return R * c;
-    }
     // Segment length tracking based on selection changes
     let _selectedSegmentIds = new Set();
     function trackSegmentEdits() {
@@ -1834,7 +1824,6 @@
             const dateStr = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
             const duration = formatDuration(entry.duration);
             const distanceStr = formatDistance(entryKilometers, 2);
-            const _totalDurationStr = formatDuration(totalDuration);
             const row = $(`
                 <tr style="border-bottom: 1px solid #eee; ${index % 2 === 0 ? 'background: #fafafa;' : ''}" data-session-index="${index}">
                     <td style="padding: 8px; font-size: 12px;">${dateStr}</td>
