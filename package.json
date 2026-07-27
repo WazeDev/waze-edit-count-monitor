@@ -1,8 +1,8 @@
 {
-	"name": "wme-color-highlights",
-	"version": "3.10.0",
-	"description": "Adds colors to road segments to show their status in Waze Map Editor",
-	"main": "WME-Color-Highlights.user.ts",
+	"name": "wme-edit-count-monitor",
+	"version": "2026.07.26.001",
+	"description": "Provides Monitoring for Users Edit Count",
+	"main": "Waze Edit Count Monitor.ts",
 	"scripts": {
 		"build": "tsc",
 		"lint": "biome check",
