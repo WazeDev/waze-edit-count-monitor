@@ -1,3 +1,4 @@
+"use strict";
 // ==UserScript==
 // @name            Waze Edit Count Monitor
 // @namespace       https://greasyfork.org/en/users/45389-mapomatic
@@ -12,29 +13,27 @@
 // @grant           GM_xmlhttpRequest
 // @grant           GM_addElement
 // @grant           GM_addStyle
+// @grant           unsafeWindow
 // @connect         www.waze.com
 // @connect         greasyfork.org
 // @downloadURL https://update.greasyfork.org/scripts/40313/Waze%20Edit%20Count%20Monitor.user.js
 // @updateURL https://update.greasyfork.org/scripts/40313/Waze%20Edit%20Count%20Monitor.meta.js
 // ==/UserScript==
-
+// import { UserProfile, WmeSDK, Selection, Segment } from "wme-sdk-typings";
+// 
 /* global bootstrap */
-
-(async function main() {
+(async function editCountMonitor() {
     'use strict';
-
     const downloadUrl = 'https://greasyfork.org/scripts/40313-waze-edit-count-monitor/code/Waze%20Edit%20Count%20Monitor.user.js';
-    const sdk = await bootstrap({ scriptUpdateMonitor: { downloadUrl } });
-
+    const sdk = await bootstrap({
+        scriptUpdateMonitor: { downloadURL: downloadUrl }
+    });
     const TOOLTIP_TEXT = 'Your daily edit count from your profile. Click to open your profile.';
-
     let $outputElem = null;
     let $outputElemContainer = null;
     let userName;
     let savesWithoutIncrease = 0;
     let lastProfile;
-
-
     // Session tracking variables
     let sessionStartTime = Date.now();
     let editedSegmentLength = 0;
@@ -43,33 +42,17 @@
     let timeTrackingData = []; // Array für gespeicherte Zeiten
     let pausedTime = 0; // Akkumulierte Pause-Zeit
     let pauseStartTime = 0; // Zeitpunkt, wann die Pause begonnen hat
-
     // Distance-Tracking Variablen (stored in km, displayed based on user preference)
     let sessionKilometers = 0;
     let segmentLengthCache = new Map();
-
     // Helper function to check if imperial units are enabled
     function isImperialUnits() {
-        try {
-            // Check WME preferences for unit system
-            if (typeof W !== 'undefined' && W.prefs && typeof W.prefs.isImperial !== 'undefined') {
-                return W.prefs.isImperial;
-            }
-            // Fallback: check model
-            if (typeof W !== 'undefined' && W.model && typeof W.model.isImperial !== 'undefined') {
-                return W.model.isImperial;
-            }
-        } catch (error) {
-            console.warn('[WECM] Could not determine unit system:', error);
-        }
-        return false; // Default to metric
+        return sdk.Settings.getUserSettings().isImperial ?? false;
     }
-
     // Helper function to convert km to miles
     function kmToMiles(km) {
         return km * 0.621371;
     }
-
     // Helper function to format distance based on user preference
     function formatDistance(km, decimals = 2) {
         if (isImperialUnits()) {
@@ -78,39 +61,34 @@
         }
         return `${km.toFixed(decimals)} km`;
     }
-
     // Helper function to get distance unit label
-    function getDistanceUnit() {
-        return isImperialUnits() ? 'mi' : 'km';
-    }
-
+    // function getDistanceUnit() {
+    //     return isImperialUnits() ? 'mi' : 'km';
+    // }
     // Real-time counter variables
     let $realtimeCounterElem = null;
     let realtimeUpdateInterval = null;
-
     // Simple real-time counter update function
     function updateRealtimeCounter() {
-        if (!$realtimeCounterElem) return;
-
+        if (!$realtimeCounterElem)
+            return;
         // Sichtbarkeit der Zeit-Anzeige prüfen - kompletten Container verstecken
         const $realtimeContainer = $realtimeCounterElem.closest('.toolbar-button');
         if (!timeTrackingVisible) {
-            $realtimeContainer.hide();
+            $realtimeContainer?.hide();
             return;
-        } else {
-            $realtimeContainer.show();
         }
-
+        else {
+            $realtimeContainer?.show();
+        }
         // Wenn pausiert, Zeit nicht aktualisieren
         if (timeTrackingPaused) {
             return;
         }
-
         const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
         const formattedTime = formatSessionTime(currentSessionTime);
         $realtimeCounterElem.text(formattedTime);
     }
-
     // Zeit-Tracking Local Storage Funktionen
     function loadTimeTrackingSettings() {
         try {
@@ -120,11 +98,11 @@
                 timeTrackingPaused = settings.paused !== undefined ? settings.paused : false;
                 timeTrackingVisible = settings.visible !== undefined ? settings.visible : true;
             }
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Fehler beim Laden der Zeit-Tracking Einstellungen:', error);
         }
     }
-
     function saveTimeTrackingSettings() {
         try {
             const settings = {
@@ -132,31 +110,31 @@
                 visible: timeTrackingVisible
             };
             localStorage.setItem('wecm-time-tracking-settings', JSON.stringify(settings));
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Fehler beim Speichern der Zeit-Tracking Einstellungen:', error);
         }
     }
-
     function loadTimeTrackingData() {
         try {
             const saved = localStorage.getItem('wecm-time-tracking-data');
             if (saved) {
                 timeTrackingData = JSON.parse(saved);
             }
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Fehler beim Laden der Zeit-Tracking Daten:', error);
             timeTrackingData = [];
         }
     }
-
     function saveTimeTrackingData() {
         try {
             localStorage.setItem('wecm-time-tracking-data', JSON.stringify(timeTrackingData));
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Fehler beim Speichern der Zeit-Tracking Daten:', error);
         }
     }
-
     function saveCurrentSessionTime() {
         const currentSessionTime = Date.now() - sessionStartTime - pausedTime;
         const now = new Date();
@@ -170,612 +148,998 @@
             segmentKm: editedSegmentLength.toFixed(1), // Für Kompatibilität
             segmentCount: editedSegmentLength // Für die Tabelle
         };
-
         timeTrackingData.unshift(sessionEntry); // Neueste Einträge zuerst
-
         // Begrenze auf 100 Einträge
         if (timeTrackingData.length > 100) {
             timeTrackingData = timeTrackingData.slice(0, 100);
         }
-
         saveTimeTrackingData();
-
         // Session zurücksetzen für neue Session
         sessionStartTime = Date.now();
         editedSegmentLength = 0;
         sessionKilometers = 0; // Kilometer zurücksetzen
         pausedTime = 0;
         pauseStartTime = 0;
-
         // Tabelle aktualisieren falls sie existiert
         if (typeof updateTimeHistoryTable === 'function') {
             updateTimeHistoryTable();
         }
     }
-
+    const TRANSLATIONS = {
+        "en": {
+            tooltipHeader: 'Your daily edit count from your profile. Click to open your profile.',
+            sessionInfo: 'Session Info',
+            basicStats: 'Basic Statistics',
+            averageValues: 'Average Values',
+            mapEdits: 'Map Edits',
+            closures: 'Closures',
+            sessionTime: 'Session time',
+            segmentsEdited: 'Segments edited',
+            totalEdits: 'Total edits',
+            maxDailyEdits: 'Max daily edits',
+            currentStreak: 'Current streak',
+            days: 'days',
+            avgLast7Days: 'Avg last 7 days',
+            avgLast30Days: 'Avg last 30 days',
+            avgLast90Days: 'Avg last 90 days',
+            segmentEdits: 'Segment edits',
+            placeEdits: 'Place edits',
+            houseNumberEdits: 'House number edits',
+            totalMapEdits: 'Total map edits',
+            ursClosed: 'URs closed',
+            pursClosed: 'PURs closed',
+            mpsClosed: 'MPs closed',
+            totalClosures: 'Total closures',
+            timeTracking: 'Time Tracking',
+            enableTimeTracking: 'Enable time tracking',
+            saveCurrentTime: 'Save Current Time',
+            timeSaved: 'Time saved successfully!',
+            sessionHistory: 'Session History',
+            date: 'Date',
+            duration: 'Duration',
+            segments: 'Segments',
+            clearHistory: 'Clear History',
+            confirmClear: 'Are you sure you want to clear all session history?',
+            confirmDeleteSession: 'Are you sure you want to delete this session?',
+            pauseTimeTracking: 'Pause time',
+            showTimeDisplay: 'Show time display',
+            noDataAvailable: 'No data available',
+            total: 'Total',
+            sessions: 'Sessions',
+            edited: 'edited',
+            deleteSession: 'Delete session',
+            day: 'day',
+            daysPlural: 'days',
+            hour: 'hour',
+            hoursPlural: 'hours',
+            and: 'and',
+            // Legacy keys
+            sessionKilometers: 'Session Kilometers',
+            segmentCount: 'Segment Count',
+            editCount: 'Edits',
+            average: 'Average',
+            editingTime: 'Editing Time',
+            realTime: 'Real Time',
+            pause: 'Pause',
+            resume: 'Resume',
+            restart: 'Restart',
+            historyEmpty: 'No edit data available.',
+            loading: 'Loading...',
+            error: 'Error',
+            ok: 'OK',
+            confirmClearHistory: 'Are you sure you want to clear the edit history?',
+            realtimeTooltip: 'Current session time (updated every second)',
+            pauseTooltip: 'Pause/Resume timer',
+        },
+        "de": {
+            tooltipHeader: 'Ihre tägliche Bearbeitungsanzahl aus Ihrem Profil. Klicken Sie, um Ihr Profil zu öffnen.',
+            sessionInfo: 'Session-Info',
+            basicStats: 'Grundstatistiken',
+            averageValues: 'Durchschnittswerte',
+            mapEdits: 'Karten-Edits',
+            closures: 'Schließungen',
+            sessionTime: 'Sitzungszeit',
+            segmentsEdited: 'Segmente bearbeitet',
+            totalEdits: 'Total edits',
+            maxDailyEdits: 'Max Tagesedits',
+            currentStreak: 'Aktuelle Serie',
+            days: 'Tage',
+            avgLast7Days: 'Ø letzte 7 Tage',
+            avgLast30Days: 'Ø letzte 30 Tage',
+            avgLast90Days: 'Ø letzte 90 Tage',
+            segmentEdits: 'Segment edits',
+            placeEdits: 'Place edits',
+            houseNumberEdits: 'Hausnummern Edits',
+            totalMapEdits: 'Karten-Edits gesamt',
+            ursClosed: 'URs closed',
+            pursClosed: 'PURs closed',
+            mpsClosed: 'MPs closed',
+            totalClosures: 'Schließungen gesamt',
+            timeTracking: 'Zeit-Tracking',
+            enableTimeTracking: 'Zeit-Tracking aktivieren',
+            saveCurrentTime: 'Aktuelle Zeit speichern',
+            timeSaved: 'Zeit erfolgreich gespeichert!',
+            sessionHistory: 'Session-Verlauf',
+            date: 'Datum',
+            duration: 'Dauer',
+            segments: 'Segmente',
+            clearHistory: 'Verlauf löschen',
+            confirmClear: 'Sind Sie sicher, dass Sie den gesamten Session-Verlauf löschen möchten?',
+            confirmDeleteSession: 'Sind Sie sicher, dass Sie diese Session löschen möchten?',
+            pauseTimeTracking: 'Zeit pausieren',
+            showTimeDisplay: 'Zeit anzeigen',
+            noDataAvailable: 'Keine Daten verfügbar',
+            total: 'Gesamt',
+            sessions: 'Sessions',
+            edited: 'bearbeitet',
+            deleteSession: 'Session löschen',
+            day: 'Tag',
+            daysPlural: 'Tage',
+            hour: 'Stunde',
+            hoursPlural: 'Stunden',
+            and: 'und',
+            // Legacy keys
+            sessionKilometers: 'Session-Kilometer',
+            segmentCount: 'Segmentanzahl',
+            editCount: 'Bearbeitungen',
+            average: 'Durchschnitt',
+            editingTime: 'Bearbeitungszeit',
+            realTime: 'Echtzeit',
+            pause: 'Pause',
+            resume: 'Fortsetzen',
+            restart: 'Neustart',
+            historyEmpty: 'Keine Bearbeitungsdaten verfügbar.',
+            loading: 'Laden...',
+            error: 'Fehler',
+            ok: 'OK',
+            confirmClearHistory: 'Bist du sicher, dass du den Bearbeitungsverlauf löschen möchtest?',
+            realtimeTooltip: 'Aktuelle Session-Zeit (wird jede Sekunde aktualisiert)',
+            pauseTooltip: 'Timer pausieren/fortsetzen',
+        },
+        "fr": {
+            tooltipHeader: 'Votre nombre de modifications quotidiennes de votre profil. Cliquez pour ouvrir votre profil.',
+            sessionInfo: 'Infos session',
+            basicStats: 'Stat. de base',
+            averageValues: 'Moyennes',
+            mapEdits: 'Modif. carte',
+            closures: 'Clôtures',
+            sessionTime: 'Temps session',
+            segmentsEdited: 'Segments mod.',
+            totalEdits: 'Total modifs',
+            maxDailyEdits: 'Max quot.',
+            currentStreak: 'Série actu.',
+            days: 'j.',
+            avgLast7Days: 'Moy. 7j',
+            avgLast30Days: 'Moy. 30j',
+            avgLast90Days: 'Moy. 90j',
+            segmentEdits: 'Modif. seg.',
+            placeEdits: 'Modif. lieux',
+            houseNumberEdits: 'Modif. num. maison',
+            totalMapEdits: 'Total mod. carte',
+            ursClosed: 'URs clôtu.',
+            pursClosed: 'PURs clôtu.',
+            mpsClosed: 'MPs clôtu.',
+            totalClosures: 'Total clôtu.',
+            timeTracking: 'Suivi du temps',
+            enableTimeTracking: 'Activer le suivi du temps',
+            saveCurrentTime: 'Sauvegarder le temps actuel',
+            timeSaved: 'Temps sauvegardé avec succès!',
+            sessionHistory: 'Historique des sessions',
+            date: 'Date',
+            duration: 'Durée',
+            segments: 'Segments',
+            clearHistory: "Effacer l'historique",
+            confirmClear: "Êtes-vous sûr de vouloir effacer tout l'historique des sessions?",
+            confirmDeleteSession: 'Êtes-vous sûr de vouloir supprimer cette session?',
+            pauseTimeTracking: 'Pause temps',
+            showTimeDisplay: 'Afficher le temps',
+            noDataAvailable: 'Aucune donnée disponible',
+            total: 'Total',
+            sessions: 'Sessions',
+            edited: 'modifié',
+            deleteSession: 'Supprimer la session',
+            day: 'jour',
+            daysPlural: 'jours',
+            hour: 'heure',
+            hoursPlural: 'heures',
+            and: 'et',
+            // Legacy keys
+            sessionKilometers: 'Kilomètres session',
+            segmentCount: 'Nombre de segments',
+            editCount: 'Modifications',
+            average: 'Moyenne',
+            editingTime: 'Temps de modification',
+            realTime: 'Temps réel',
+            pause: 'Pause',
+            resume: 'Reprendre',
+            restart: 'Redémarrer',
+            historyEmpty: 'Aucune donnée de modification disponible.',
+            loading: 'Chargement...',
+            error: 'Erreur',
+            ok: 'OK',
+            confirmClearHistory: "Êtes-vous sûr de vouloir effacer l'historique des modifications?",
+            realtimeTooltip: 'Temps de session actuel (mis à jour chaque seconde)',
+            pauseTooltip: 'Mettre en pause/Reprendre le minuteur',
+        },
+        "es": {
+            tooltipHeader: 'Su recuento diario de ediciones de su perfil. Haga clic para abrir su perfil.',
+            sessionInfo: 'Info sesión',
+            basicStats: 'Estadísticas básicas',
+            averageValues: 'Valores promedio',
+            mapEdits: 'Ediciones mapa',
+            closures: 'Cierres',
+            sessionTime: 'Tiempo sesión',
+            segmentsEdited: 'Segmentos editados',
+            totalEdits: 'Total ediciones',
+            maxDailyEdits: 'Máx. diarias',
+            currentStreak: 'Racha actual',
+            days: 'días',
+            avgLast7Days: 'Prom. 7 días',
+            avgLast30Days: 'Prom. 30 días',
+            avgLast90Days: 'Prom. 90 días',
+            segmentEdits: 'Edic. segmentos',
+            placeEdits: 'Edic. lugares',
+            houseNumberEdits: 'Edic. núm. casa',
+            totalMapEdits: 'Total edic. mapa',
+            ursClosed: 'URs cerrados',
+            pursClosed: 'PURs cerrados',
+            mpsClosed: 'MPs cerrados',
+            totalClosures: 'Total cierres',
+            timeTracking: 'Seguimiento de tiempo',
+            enableTimeTracking: 'Activar seguimiento de tiempo',
+            saveCurrentTime: 'Guardar tiempo actual',
+            timeSaved: '¡Tiempo guardado exitosamente!',
+            sessionHistory: 'Historial de sesiones',
+            date: 'Fecha',
+            duration: 'Duración',
+            segments: 'Segmentos',
+            clearHistory: 'Borrar historial',
+            confirmClear: '¿Está seguro de que desea borrar todo el historial de sesiones?',
+            confirmDeleteSession: '¿Está seguro de que desea eliminar esta sesión?',
+            pauseTimeTracking: 'Pausar tiempo',
+            showTimeDisplay: 'Mostrar tiempo',
+            noDataAvailable: 'No hay datos disponibles',
+            total: 'Total',
+            sessions: 'Sesiones',
+            edited: 'editado',
+            deleteSession: 'Eliminar sesión',
+            day: 'día',
+            daysPlural: 'días',
+            hour: 'hora',
+            hoursPlural: 'horas',
+            and: 'y',
+            // Legacy keys
+            sessionKilometers: 'Kilómetros sesión',
+            segmentCount: 'Número de segmentos',
+            editCount: 'Ediciones',
+            average: 'Promedio',
+            editingTime: 'Tiempo de edición',
+            realTime: 'Tiempo real',
+            pause: 'Pausa',
+            resume: 'Reanudar',
+            restart: 'Reiniciar',
+            historyEmpty: 'No hay datos de edición disponibles.',
+            loading: 'Cargando...',
+            error: 'Error',
+            ok: 'OK',
+            confirmClearHistory: '¿Estás seguro de que deseas borrar el historial de ediciones?',
+            realtimeTooltip: 'Tiempo de sesión actual (actualizado cada segundo)',
+            pauseTooltip: 'Pausar/Reanudar temporizador',
+        },
+        "it": {
+            tooltipHeader: 'Il tuo conteggio giornaliero di modifiche dal tuo profilo. Clicca per aprire il tuo profilo.',
+            sessionInfo: 'Info sessione',
+            basicStats: 'Statistiche base',
+            averageValues: 'Valori medi',
+            mapEdits: 'Modifiche mappa',
+            closures: 'Chiusure',
+            sessionTime: 'Tempo sessione',
+            segmentsEdited: 'Segmenti modificati',
+            totalEdits: 'Totale modifiche',
+            maxDailyEdits: 'Max giornaliere',
+            currentStreak: 'Serie attuale',
+            days: 'giorni',
+            avgLast7Days: 'Media 7 giorni',
+            avgLast30Days: 'Media 30 giorni',
+            avgLast90Days: 'Media 90 giorni',
+            segmentEdits: 'Modif. segmenti',
+            placeEdits: 'Modif. luoghi',
+            houseNumberEdits: 'Modif. num. civici',
+            totalMapEdits: 'Totale modif. mappa',
+            ursClosed: 'UR chiusi',
+            pursClosed: 'PUR chiusi',
+            mpsClosed: 'MP chiusi',
+            totalClosures: 'Totale chiusure',
+            timeTracking: 'Tracciamento tempo',
+            enableTimeTracking: 'Attiva tracciamento tempo',
+            saveCurrentTime: 'Salva tempo corrente',
+            timeSaved: 'Tempo salvato con successo!',
+            sessionHistory: 'Cronologia sessioni',
+            date: 'Data',
+            duration: 'Durata',
+            segments: 'Segmenti',
+            clearHistory: 'Cancella cronologia',
+            confirmClear: 'Sei sicuro di voler cancellare tutta la cronologia delle sessioni?',
+            confirmDeleteSession: 'Sei sicuro di voler eliminare questa sessione?',
+            pauseTimeTracking: 'Pausa tempo',
+            showTimeDisplay: 'Mostra tempo',
+            noDataAvailable: 'Nessun dato disponibile',
+            total: 'Totale',
+            sessions: 'Sessioni',
+            edited: 'modificato',
+            deleteSession: 'Elimina sessione',
+            day: 'giorno',
+            daysPlural: 'giorni',
+            hour: 'ora',
+            hoursPlural: 'ore',
+            and: 'e',
+            // Legacy keys
+            sessionKilometers: 'Chilometri sessione',
+            segmentCount: 'Numero segmenti',
+            editCount: 'Modifiche',
+            average: 'Media',
+            editingTime: 'Tempo di modifica',
+            realTime: 'Tempo reale',
+            pause: 'Pausa',
+            resume: 'Riprendi',
+            restart: 'Riavvia',
+            historyEmpty: 'Nessun dato di modifica disponibile.',
+            loading: 'Caricamento...',
+            error: 'Errore',
+            ok: 'OK',
+            confirmClearHistory: 'Sei sicuro di voler cancellare la cronologia delle modifiche?',
+            realtimeTooltip: 'Tempo di sessione attuale (aggiornato ogni secondo)',
+            pauseTooltip: 'Pausa/Riprendi timer',
+        },
+        "nl": {
+            tooltipHeader: 'Uw dagelijkse bewerkingsaantal uit uw profiel. Klik om uw profiel te openen.',
+            sessionInfo: 'Sessie-info',
+            basicStats: 'Basisstatistieken',
+            averageValues: 'Gemiddelde waarden',
+            mapEdits: 'Kaart bewerkingen',
+            closures: 'Sluitingen',
+            sessionTime: 'Sessietijd',
+            segmentsEdited: 'Segmenten bewerkt',
+            totalEdits: 'Totaal bewerkingen',
+            maxDailyEdits: 'Max dagelijks',
+            currentStreak: 'Huidige reeks',
+            days: 'dagen',
+            avgLast7Days: 'Gem. 7 dagen',
+            avgLast30Days: 'Gem. 30 dagen',
+            avgLast90Days: 'Gem. 90 dagen',
+            segmentEdits: 'Segment bewerkingen',
+            placeEdits: 'Plaats bewerkingen',
+            houseNumberEdits: 'Huisnummer bewerkingen',
+            totalMapEdits: 'Totaal kaart bewerkingen',
+            ursClosed: 'URs gesloten',
+            pursClosed: 'PURs gesloten',
+            mpsClosed: 'MPs gesloten',
+            totalClosures: 'Totaal sluitingen',
+            timeTracking: 'Tijdregistratie',
+            enableTimeTracking: 'Tijdregistratie inschakelen',
+            saveCurrentTime: 'Huidige tijd opslaan',
+            timeSaved: 'Tijd succesvol opgeslagen!',
+            sessionHistory: 'Sessiegeschiedenis',
+            date: 'Datum',
+            duration: 'Duur',
+            segments: 'Segmenten',
+            clearHistory: 'Geschiedenis wissen',
+            confirmClear: 'Weet u zeker dat u alle sessiegeschiedenis wilt wissen?',
+            confirmDeleteSession: 'Weet u zeker dat u deze sessie wilt verwijderen?',
+            pauseTimeTracking: 'Tijd pauzeren',
+            showTimeDisplay: 'Tijd tonen',
+            noDataAvailable: 'Geen gegevens beschikbaar',
+            total: 'Totaal',
+            sessions: 'Sessies',
+            edited: 'bewerkt',
+            deleteSession: 'Sessie verwijderen',
+            day: 'dag',
+            daysPlural: 'dagen',
+            hour: 'uur',
+            hoursPlural: 'uur',
+            and: 'en',
+            // Legacy keys
+            sessionKilometers: 'Sessie kilometers',
+            segmentCount: 'Aantal segmenten',
+            editCount: 'Bewerkingen',
+            average: 'Gemiddelde',
+            editingTime: 'Bewerkingstijd',
+            realTime: 'Reële tijd',
+            pause: 'Pauze',
+            resume: 'Hervatten',
+            restart: 'Opnieuw starten',
+            historyEmpty: 'Geen bewerkingsgegevens beschikbaar.',
+            loading: 'Laden...',
+            error: 'Fout',
+            ok: 'OK',
+            confirmClearHistory: 'Weet u zeker dat u de bewerkingsgeschiedenis wilt wissen?',
+            realtimeTooltip: 'Huidige sessie-tijd (bijgewerkt elke seconde)',
+            pauseTooltip: 'Pauzeer/Hervat timer',
+        },
+        "fi": {
+            tooltipHeader: 'Päivittäinen muokkausmääräsi profiilistasi. Klikkaa avataksesi profiilisi.',
+            sessionInfo: 'Istuntotiedot',
+            basicStats: 'Perustilastot',
+            averageValues: 'Keskiarvot',
+            mapEdits: 'Karttamuokkaukset',
+            closures: 'Sulkemiset',
+            sessionTime: 'Istuntoaika',
+            segmentsEdited: 'Segmenttejä muokattu',
+            totalEdits: 'Muokkauksia yhteensä',
+            maxDailyEdits: 'Maks. päivittäin',
+            currentStreak: 'Nykyinen putki',
+            days: 'päivää',
+            avgLast7Days: 'Ka. 7 päivää',
+            avgLast30Days: 'Ka. 30 päivää',
+            avgLast90Days: 'Ka. 90 päivää',
+            segmentEdits: 'Segmenttimuokkaukset',
+            placeEdits: 'Paikkamuokkaukset',
+            houseNumberEdits: 'Osoitenumeromuokkaukset',
+            totalMapEdits: 'Karttamuokkauksia yhteensä',
+            ursClosed: 'URit suljettu',
+            pursClosed: 'PURit suljettu',
+            mpsClosed: 'MPt suljettu',
+            totalClosures: 'Sulkemisia yhteensä',
+            timeTracking: 'Ajanseuranta',
+            enableTimeTracking: 'Ota ajanseuranta käyttöön',
+            saveCurrentTime: 'Tallenna nykyinen aika',
+            timeSaved: 'Aika tallennettu onnistuneesti!',
+            sessionHistory: 'Istuntohistoria',
+            date: 'Päivämäärä',
+            duration: 'Kesto',
+            segments: 'Segmentit',
+            clearHistory: 'Tyhjennä historia',
+            confirmClear: 'Haluatko varmasti tyhjentää koko istuntohistorian?',
+            confirmDeleteSession: 'Haluatko varmasti poistaa tämän istunnon?',
+            pauseTimeTracking: 'Keskeytä aika',
+            showTimeDisplay: 'Näytä aika',
+            noDataAvailable: 'Ei tietoja saatavilla',
+            total: 'Yhteensä',
+            sessions: 'Istunnot',
+            edited: 'muokattu',
+            deleteSession: 'Poista istunto',
+            day: 'päivä',
+            daysPlural: 'päivää',
+            hour: 'tunti',
+            hoursPlural: 'tuntia',
+            and: 'ja',
+            // Legacy keys
+            sessionKilometers: 'Istuntokilometrit',
+            segmentCount: 'Segmenttien määrä',
+            editCount: 'Muokkaukset',
+            average: 'Keskiarvo',
+            editingTime: 'Muokkausaika',
+            realTime: 'Reaaliaikaa',
+            pause: 'Tauko',
+            resume: 'Jatka',
+            restart: 'Käynnistä uudelleen',
+            historyEmpty: 'Ei muokkaustietoja saatavilla.',
+            loading: 'Ladataan...',
+            error: 'Virhe',
+            ok: 'OK',
+            confirmClearHistory: 'Haluatko varmasti tyhjentää muokkaushistorian?',
+            realtimeTooltip: 'Nykyinen istunto-aika (päivitetään joka sekunti)',
+            pauseTooltip: 'Pausa/Hervat timer',
+        }
+    };
     // Language detection and text localization
     function getLocalizedText() {
-        // Detect browser language
-        const lang = navigator.language.toLowerCase();
-
-        // Determine language
-        const isEnglish = lang.startsWith('en');
-        const isGerman = lang.startsWith('de');
-        const isFrench = lang.startsWith('fr');
-        const isSpanish = lang.startsWith('es');
-        const isItalian = lang.startsWith('it');
-        const isDutch = lang.startsWith('nl');
-        const isFinnish = lang.startsWith('fi');
-
-        return {
-            tooltipHeader: isEnglish ? 'Your daily edit count from your profile. Click to open your profile.' :
-                          isGerman ? 'Ihre tägliche Bearbeitungsanzahl aus Ihrem Profil. Klicken Sie, um Ihr Profil zu öffnen.' :
-                          isFrench ? 'Votre nombre de modifications quotidiennes de votre profil. Cliquez pour ouvrir votre profil.' :
-                          isSpanish ? 'Su recuento diario de ediciones de su perfil. Haga clic para abrir su perfil.' :
-                          isItalian ? 'Il tuo conteggio giornaliero di modifiche dal tuo profilo. Clicca per aprire il tuo profilo.' :
-                          isDutch ? 'Uw dagelijkse bewerkingsaantal uit uw profiel. Klik om uw profiel te openen.' :
-                          isFinnish ? 'Päivittäinen muokkausmääräsi profiilistasi. Klikkaa avataksesi profiilisi.' : 'Your daily edit count from your profile. Click to open your profile.',
-
-            sessionInfo: isEnglish ? 'Session Info' :
-                        isGerman ? 'Session-Info' :
-                        isFrench ? 'Infos session' :
-                        isSpanish ? 'Info sesión' :
-                        isItalian ? 'Info sessione' :
-                        isDutch ? 'Sessie-info' :
-                        isFinnish ? 'Istuntotiedot' : 'Session Info',
-
-            basicStats: isEnglish ? 'Basic Statistics' :
-                        isGerman ? 'Grundstatistiken' :
-                        isFrench ? 'Stat. de base' :
-                        isSpanish ? 'Estadísticas básicas' :
-                        isItalian ? 'Statistiche base' :
-                        isDutch ? 'Basisstatistieken' :
-                        isFinnish ? 'Perustilastot' : 'Basic Statistics',
-
-            averageValues: isEnglish ? 'Average Values' :
-                          isGerman ? 'Durchschnittswerte' :
-                          isFrench ? 'Moyennes' :
-                          isSpanish ? 'Valores promedio' :
-                          isItalian ? 'Valori medi' :
-                          isDutch ? 'Gemiddelde waarden' :
-                          isFinnish ? 'Keskiarvot' : 'Average Values',
-
-            mapEdits: isEnglish ? 'Map Edits' :
-                     isGerman ? 'Karten-Edits' :
-                     isFrench ? 'Modif. carte' :
-                     isSpanish ? 'Ediciones mapa' :
-                     isItalian ? 'Modifiche mappa' :
-                     isDutch ? 'Kaart bewerkingen' :
-                     isFinnish ? 'Karttamuokkaukset' : 'Map Edits',
-
-            closures: isEnglish ? 'Closures' :
-                     isGerman ? 'Schließungen' :
-                     isFrench ? 'Clôtures' :
-                     isSpanish ? 'Cierres' :
-                     isItalian ? 'Chiusure' :
-                     isDutch ? 'Sluitingen' :
-                     isFinnish ? 'Sulkemiset' : 'Schließungen',
-
-            sessionTime: isEnglish ? 'Session time' :
-                        isGerman ? 'Sitzungszeit' :
-                        isFrench ? 'Temps session' :
-                        isSpanish ? 'Tiempo sesión' :
-                        isItalian ? 'Tempo sessione' :
-                        isDutch ? 'Sessietijd' :
-                        isFinnish ? 'Istuntoaika' : 'Session time',
-
-            segmentsEdited: isEnglish ? 'Segments edited' :
-                           isGerman ? 'Segmente bearbeitet' :
-                           isFrench ? 'Segments mod.' :
-                           isSpanish ? 'Segmentos editados' :
-                           isItalian ? 'Segmenti modificati' :
-                           isDutch ? 'Segmenten bewerkt' :
-                           isFinnish ? 'Segmenttejä muokattu' : 'Segmente bearbeitet',
-
-            totalEdits: isEnglish ? 'Total edits' :
-                       isGerman ? 'Total edits' :
-                       isFrench ? 'Total modifs' :
-                       isSpanish ? 'Total ediciones' :
-                       isItalian ? 'Totale modifiche' :
-                       isDutch ? 'Totaal bewerkingen' :
-                       isFinnish ? 'Muokkauksia yhteensä' : 'Total edits',
-
-            maxDailyEdits: isEnglish ? 'Max daily edits' :
-                          isGerman ? 'Max Tagesedits' :
-                          isFrench ? 'Max quot.' :
-                          isSpanish ? 'Máx. diarias' :
-                          isItalian ? 'Max giornaliere' :
-                          isDutch ? 'Max dagelijks' :
-                          isFinnish ? 'Maks. päivittäin' : 'Max Tagesedits',
-
-            currentStreak: isEnglish ? 'Current streak' :
-                          isGerman ? 'Aktuelle Serie' :
-                          isFrench ? 'Série actu.' :
-                          isSpanish ? 'Racha actual' :
-                          isItalian ? 'Serie attuale' :
-                          isDutch ? 'Huidige reeks' :
-                          isFinnish ? 'Nykyinen putki' : 'Current streak',
-
-            days: isEnglish ? 'days' :
-                 isGerman ? 'Tage' :
-                 isFrench ? 'j.' :
-                 isSpanish ? 'días' :
-                 isItalian ? 'giorni' :
-                 isDutch ? 'dagen' :
-                 isFinnish ? 'päivää' : 'Tage',
-
-            avgLast7Days: isEnglish ? 'Avg last 7 days' :
-                         isGerman ? 'Ø letzte 7 Tage' :
-                         isFrench ? 'Moy. 7j' :
-                         isSpanish ? 'Prom. 7 días' :
-                         isItalian ? 'Media 7 giorni' :
-                         isDutch ? 'Gem. 7 dagen' :
-                         isFinnish ? 'Ka. 7 päivää' : 'Ø letzte 7 Tage',
-
-            avgLast30Days: isEnglish ? 'Avg last 30 days' :
-                          isGerman ? 'Ø letzte 30 Tage' :
-                          isFrench ? 'Moy. 30j' :
-                          isSpanish ? 'Prom. 30 días' :
-                          isItalian ? 'Media 30 giorni' :
-                          isDutch ? 'Gem. 30 dagen' :
-                          isFinnish ? 'Ka. 30 päivää' : 'Ø letzte 30 Tage',
-
-            avgLast90Days: isEnglish ? 'Avg last 90 days' :
-                          isGerman ? 'Ø letzte 90 Tage' :
-                          isFrench ? 'Moy. 90j' :
-                          isSpanish ? 'Prom. 90 días' :
-                          isItalian ? 'Media 90 giorni' :
-                          isDutch ? 'Gem. 90 dagen' :
-                          isFinnish ? 'Ka. 90 päivää' : 'Ø letzte 90 Tage',
-
-            segmentEdits: isEnglish ? 'Segment edits' :
-                         isGerman ? 'Segment edits' :
-                         isFrench ? 'Modif. seg.' :
-                         isSpanish ? 'Edic. segmentos' :
-                         isItalian ? 'Modif. segmenti' :
-                         isDutch ? 'Segment bewerkingen' :
-                         isFinnish ? 'Segmenttimuokkaukset' : 'Segment edits',
-
-            placeEdits: isEnglish ? 'Place edits' :
-                       isGerman ? 'Place edits' :
-                       isFrench ? 'Modif. lieux' :
-                       isSpanish ? 'Edic. lugares' :
-                       isItalian ? 'Modif. luoghi' :
-                       isDutch ? 'Plaats bewerkingen' :
-                       isFinnish ? 'Paikkamuokkaukset' : 'Place edits',
-
-            houseNumberEdits: isEnglish ? 'House number edits' :
-                             isGerman ? 'Hausnummern Edits' :
-                             isFrench ? 'Modif. num. maison' :
-                             isSpanish ? 'Edic. núm. casa' :
-                             isItalian ? 'Modif. num. civici' :
-                             isDutch ? 'Huisnummer bewerkingen' :
-                             isFinnish ? 'Osoitenumeromuokkaukset' : 'House number edits',
-
-            totalMapEdits: isEnglish ? 'Total map edits' :
-                          isGerman ? 'Karten-Edits gesamt' :
-                          isFrench ? 'Total mod. carte' :
-                          isSpanish ? 'Total edic. mapa' :
-                          isItalian ? 'Totale modif. mappa' :
-                          isDutch ? 'Totaal kaart bewerkingen' :
-                          isFinnish ? 'Karttamuokkauksia yhteensä' : 'Karten-Edits gesamt',
-
-            ursClosed: isEnglish ? 'URs closed' :
-                      isGerman ? 'URs closed' :
-                      isFrench ? 'URs clôtu.' :
-                      isSpanish ? 'URs cerrados' :
-                      isItalian ? 'UR chiusi' :
-                      isDutch ? 'URs gesloten' :
-                      isFinnish ? 'URit suljettu' : 'URs closed',
-
-            pursClosed: isEnglish ? 'PURs closed' :
-                       isGerman ? 'PURs closed' :
-                       isFrench ? 'PURs clôtu.' :
-                       isSpanish ? 'PURs cerrados' :
-                       isItalian ? 'PUR chiusi' :
-                       isDutch ? 'PURs gesloten' :
-                       isFinnish ? 'PURit suljettu' : 'PURs closed',
-
-            mpsClosed: isEnglish ? 'MPs closed' :
-                      isGerman ? 'MPs closed' :
-                      isFrench ? 'MPs clôtu.' :
-                      isSpanish ? 'MPs cerrados' :
-                      isItalian ? 'MP chiusi' :
-                      isDutch ? 'MPs gesloten' :
-                      isFinnish ? 'MPt suljettu' : 'MPs closed',
-
-            totalClosures: isEnglish ? 'Total closures' :
-                          isGerman ? 'Schließungen gesamt' :
-                          isFrench ? 'Total clôtu.' :
-                          isSpanish ? 'Total cierres' :
-                          isItalian ? 'Totale chiusure' :
-                          isDutch ? 'Totaal sluitingen' :
-                          isFinnish ? 'Sulkemisia yhteensä' : 'Schließungen gesamt',
-
-            // Zeit-Tracking Texte
-            timeTracking: isEnglish ? 'Time Tracking' :
-                         isGerman ? 'Zeit-Tracking' :
-                         isFrench ? 'Suivi du temps' :
-                         isSpanish ? 'Seguimiento de tiempo' :
-                         isItalian ? 'Tracciamento tempo' :
-                         isDutch ? 'Tijdregistratie' :
-                         isFinnish ? 'Ajanseuranta' : 'Time Tracking',
-
-            enableTimeTracking: isEnglish ? 'Enable time tracking' :
-                               isGerman ? 'Zeit-Tracking aktivieren' :
-                               isFrench ? 'Activer le suivi du temps' :
-                               isSpanish ? 'Activar seguimiento de tiempo' :
-                               isItalian ? 'Attiva tracciamento tempo' :
-                               isDutch ? 'Tijdregistratie inschakelen' :
-                               isFinnish ? 'Ota ajanseuranta käyttöön' : 'Zeit-Tracking aktivieren',
-
-            saveCurrentTime: isEnglish ? 'Save Current Time' :
-                            isGerman ? 'Aktuelle Zeit speichern' :
-                            isFrench ? 'Sauvegarder le temps actuel' :
-                            isSpanish ? 'Guardar tiempo actual' :
-                            isItalian ? 'Salva tempo corrente' :
-                            isDutch ? 'Huidige tijd opslaan' :
-                            isFinnish ? 'Tallenna nykyinen aika' : 'Save Current Time',
-
-            timeSaved: isEnglish ? 'Time saved successfully!' :
-                      isGerman ? 'Zeit erfolgreich gespeichert!' :
-                      isFrench ? 'Temps sauvegardé avec succès!' :
-                      isSpanish ? '¡Tiempo guardado exitosamente!' :
-                      isItalian ? 'Tempo salvato con successo!' :
-                      isDutch ? 'Tijd succesvol opgeslagen!' :
-                      isFinnish ? 'Aika tallennettu onnistuneesti!' : 'Time saved successfully!',
-
-            sessionHistory: isEnglish ? 'Session History' :
-                           isGerman ? 'Session-Verlauf' :
-                           isFrench ? 'Historique des sessions' :
-                           isSpanish ? 'Historial de sesiones' :
-                           isItalian ? 'Cronologia sessioni' :
-                           isDutch ? 'Sessiegeschiedenis' :
-                           isFinnish ? 'Istuntohistoria' : 'Session History',
-
-            date: isEnglish ? 'Date' :
-                 isGerman ? 'Datum' :
-                 isFrench ? 'Date' :
-                 isSpanish ? 'Fecha' :
-                 isItalian ? 'Data' :
-                 isDutch ? 'Datum' :
-                 isFinnish ? 'Päivämäärä' : 'Date',
-
-            duration: isEnglish ? 'Duration' :
-                     isGerman ? 'Dauer' :
-                     isFrench ? 'Durée' :
-                     isSpanish ? 'Duración' :
-                     isItalian ? 'Durata' :
-                     isDutch ? 'Duur' :
-                     isFinnish ? 'Kesto' : 'Duration',
-
-            segments: isEnglish ? `Segments (${getDistanceUnit()})` :
-                     isGerman ? `Segmente (${getDistanceUnit()})` :
-                     isFrench ? `Segments (${getDistanceUnit()})` :
-                     isSpanish ? `Segmentos (${getDistanceUnit()})` :
-                     isItalian ? `Segmenti (${getDistanceUnit()})` :
-                     isDutch ? `Segmenten (${getDistanceUnit()})` :
-                     isFinnish ? `Segmentit (${getDistanceUnit()})` : `Segments (${getDistanceUnit()})`,
-
-            clearHistory: isEnglish ? 'Clear History' :
-                         isGerman ? 'Verlauf löschen' :
-                         isFrench ? 'Effacer l\\\'historique' :
-                         isSpanish ? 'Borrar historial' :
-                         isItalian ? 'Cancella cronologia' :
-                         isDutch ? 'Geschiedenis wissen' :
-                         isFinnish ? 'Tyhjennä historia' : 'Verlauf löschen',
-
-            confirmClear: isEnglish ? 'Are you sure you want to clear all session history?' :
-                         isGerman ? 'Sind Sie sicher, dass Sie den gesamten Session-Verlauf löschen möchten?' :
-                         isFrench ? 'Êtes-vous sûr de vouloir effacer tout l\\\'historique des sessions?' :
-                         isSpanish ? '¿Está seguro de que desea borrar todo el historial de sesiones?' :
-                         isItalian ? 'Sei sicuro di voler cancellare tutta la cronologia delle sessioni?' :
-                         isDutch ? 'Weet u zeker dat u alle sessiegeschiedenis wilt wissen?' :
-                         isFinnish ? 'Haluatko varmasti tyhjentää koko istuntohistorian?' : 'Sind Sie sicher, dass Sie den gesamten Session-Verlauf löschen möchten?',
-
-            confirmDeleteSession: isEnglish ? 'Are you sure you want to delete this session?' :
-                                 isGerman ? 'Sind Sie sicher, dass Sie diese Session löschen möchten?' :
-                                 isFrench ? 'Êtes-vous sûr de vouloir supprimer cette session?' :
-                                 isSpanish ? '¿Está seguro de que desea eliminar esta sesión?' :
-                                 isItalian ? 'Sei sicuro di voler eliminare questa sessione?' :
-                                 isDutch ? 'Weet u zeker dat u deze sessie wilt verwijderen?' :
-                                 isFinnish ? 'Haluatko varmasti poistaa tämän istunnon?' : 'Sind Sie sicher, dass Sie diese Session löschen möchten?',
-
-            // Neue Texte für Pause und Sichtbarkeit
-            pauseTimeTracking: isEnglish ? 'Pause time' :
-                              isGerman ? 'Zeit pausieren' :
-                              isFrench ? 'Pause temps' :
-                              isSpanish ? 'Pausar tiempo' :
-                              isItalian ? 'Pausa tempo' :
-                              isDutch ? 'Tijd pauzeren' :
-                              isFinnish ? 'Keskeytä aika' : 'Zeit pausieren',
-
-            showTimeDisplay: isEnglish ? 'Show time display' :
-                            isGerman ? 'Zeit anzeigen' :
-                            isFrench ? 'Afficher le temps' :
-                            isSpanish ? 'Mostrar tiempo' :
-                            isItalian ? 'Mostra tempo' :
-                            isDutch ? 'Tijd tonen' :
-                            isFinnish ? 'Näytä aika' : 'Zeit anzeigen',
-
-            noDataAvailable: isEnglish ? 'No data available' :
-                            isGerman ? 'Keine Daten verfügbar' :
-                            isFrench ? 'Aucune donnée disponible' :
-                            isSpanish ? 'No hay datos disponibles' :
-                            isItalian ? 'Nessun dato disponibile' :
-                            isDutch ? 'Geen gegevens beschikbaar' :
-                            isFinnish ? 'Ei tietoja saatavilla' : 'No data available',
-
-            total: isEnglish ? 'Total' :
-                  isGerman ? 'Gesamt' :
-                  isFrench ? 'Total' :
-                  isSpanish ? 'Total' :
-                  isItalian ? 'Totale' :
-                  isDutch ? 'Totaal' :
-                  isFinnish ? 'Yhteensä' : 'Total',
-
-            sessions: isEnglish ? 'Sessions' :
-                     isGerman ? 'Sessions' :
-                     isFrench ? 'Sessions' :
-                     isSpanish ? 'Sesiones' :
-                     isItalian ? 'Sessioni' :
-                     isDutch ? 'Sessies' :
-                     isFinnish ? 'Istunnot' : 'Sessions',
-
-            edited: isEnglish ? 'edited' :
-                   isGerman ? 'bearbeitet' :
-                   isFrench ? 'modifié' :
-                   isSpanish ? 'editado' :
-                   isItalian ? 'modificato' :
-                   isDutch ? 'bewerkt' :
-                   isFinnish ? 'muokattu' : 'edited',
-
-            deleteSession: isEnglish ? 'Delete session' :
-                          isGerman ? 'Session löschen' :
-                          isFrench ? 'Supprimer la session' :
-                          isSpanish ? 'Eliminar sesión' :
-                          isItalian ? 'Elimina sessione' :
-                          isDutch ? 'Sessie verwijderen' :
-                          isFinnish ? 'Poista istunto' : 'Delete session',
-
-            day: isEnglish ? 'day' :
-                isGerman ? 'Tag' :
-                isFrench ? 'jour' :
-                isSpanish ? 'día' :
-                isItalian ? 'giorno' :
-                isDutch ? 'dag' :
-                isFinnish ? 'päivä' : 'day',
-
-            daysPlural: isEnglish ? 'days' :
-                       isGerman ? 'Tage' :
-                       isFrench ? 'jours' :
-                       isSpanish ? 'días' :
-                       isItalian ? 'giorni' :
-                       isDutch ? 'dagen' :
-                       isFinnish ? 'päivää' : 'days',
-
-            hour: isEnglish ? 'hour' :
-                 isGerman ? 'Stunde' :
-                 isFrench ? 'heure' :
-                 isSpanish ? 'hora' :
-                 isItalian ? 'ora' :
-                 isDutch ? 'uur' :
-                 isFinnish ? 'tunti' : 'hour',
-
-            hoursPlural: isEnglish ? 'hours' :
-                        isGerman ? 'Stunden' :
-                        isFrench ? 'heures' :
-                        isSpanish ? 'horas' :
-                        isItalian ? 'ore' :
-                        isDutch ? 'uur' :
-                        isFinnish ? 'tuntia' : 'hours',
-
-            and: isEnglish ? 'and' :
-                isGerman ? 'und' :
-                isFrench ? 'et' :
-                isSpanish ? 'y' :
-                isItalian ? 'e' :
-                isDutch ? 'en' :
-                isFinnish ? 'ja' : 'and'
-        };
+        // Get locale from WME SDK
+        const locale = sdk.Settings.getLocale().localeName.toLowerCase();
+        // Get the base language code (e.g., 'en', 'de', 'fr')
+        const baseLang = locale.split('-')[0];
+        // Return translations based on base language, with English as fallback
+        return TRANSLATIONS[baseLang] || TRANSLATIONS.en;
     }
-
+    // function getLocalizedText() {
+    //     // Detect browser language
+    //     const lang = navigator.language.toLowerCase();
+    //     // Determine language
+    //     const isEnglish = lang.startsWith('en');
+    //     const isGerman = lang.startsWith('de');
+    //     const isFrench = lang.startsWith('fr');
+    //     const isSpanish = lang.startsWith('es');
+    //     const isItalian = lang.startsWith('it');
+    //     const isDutch = lang.startsWith('nl');
+    //     const isFinnish = lang.startsWith('fi');
+    //     // return {
+    //     //     tooltipHeader: isEnglish ? 'Your daily edit count from your profile. Click to open your profile.' :
+    //     //         isGerman ? 'Ihre tägliche Bearbeitungsanzahl aus Ihrem Profil. Klicken Sie, um Ihr Profil zu öffnen.' :
+    //     //             isFrench ? 'Votre nombre de modifications quotidiennes de votre profil. Cliquez pour ouvrir votre profil.' :
+    //     //                 isSpanish ? 'Su recuento diario de ediciones de su perfil. Haga clic para abrir su perfil.' :
+    //     //                     isItalian ? 'Il tuo conteggio giornaliero di modifiche dal tuo profilo. Clicca per aprire il tuo profilo.' :
+    //     //                         isDutch ? 'Uw dagelijkse bewerkingsaantal uit uw profiel. Klik om uw profiel te openen.' :
+    //     //                             isFinnish ? 'Päivittäinen muokkausmääräsi profiilistasi. Klikkaa avataksesi profiilisi.' : 'Your daily edit count from your profile. Click to open your profile.',
+    //     //     sessionInfo: isEnglish ? 'Session Info' :
+    //     //         isGerman ? 'Session-Info' :
+    //     //             isFrench ? 'Infos session' :
+    //     //                 isSpanish ? 'Info sesión' :
+    //     //                     isItalian ? 'Info sessione' :
+    //     //                         isDutch ? 'Sessie-info' :
+    //     //                             isFinnish ? 'Istuntotiedot' : 'Session Info',
+    //     //     basicStats: isEnglish ? 'Basic Statistics' :
+    //     //         isGerman ? 'Grundstatistiken' :
+    //     //             isFrench ? 'Stat. de base' :
+    //     //                 isSpanish ? 'Estadísticas básicas' :
+    //     //                     isItalian ? 'Statistiche base' :
+    //     //                         isDutch ? 'Basisstatistieken' :
+    //     //                             isFinnish ? 'Perustilastot' : 'Basic Statistics',
+    //     //     averageValues: isEnglish ? 'Average Values' :
+    //     //         isGerman ? 'Durchschnittswerte' :
+    //     //             isFrench ? 'Moyennes' :
+    //     //                 isSpanish ? 'Valores promedio' :
+    //     //                     isItalian ? 'Valori medi' :
+    //     //                         isDutch ? 'Gemiddelde waarden' :
+    //     //                             isFinnish ? 'Keskiarvot' : 'Average Values',
+    //     //     mapEdits: isEnglish ? 'Map Edits' :
+    //     //         isGerman ? 'Karten-Edits' :
+    //     //             isFrench ? 'Modif. carte' :
+    //     //                 isSpanish ? 'Ediciones mapa' :
+    //     //                     isItalian ? 'Modifiche mappa' :
+    //     //                         isDutch ? 'Kaart bewerkingen' :
+    //     //                             isFinnish ? 'Karttamuokkaukset' : 'Map Edits',
+    //     //     closures: isEnglish ? 'Closures' :
+    //     //         isGerman ? 'Schließungen' :
+    //     //             isFrench ? 'Clôtures' :
+    //     //                 isSpanish ? 'Cierres' :
+    //     //                     isItalian ? 'Chiusure' :
+    //     //                         isDutch ? 'Sluitingen' :
+    //     //                             isFinnish ? 'Sulkemiset' : 'Schließungen',
+    //     //     sessionTime: isEnglish ? 'Session time' :
+    //     //         isGerman ? 'Sitzungszeit' :
+    //     //             isFrench ? 'Temps session' :
+    //     //                 isSpanish ? 'Tiempo sesión' :
+    //     //                     isItalian ? 'Tempo sessione' :
+    //     //                         isDutch ? 'Sessietijd' :
+    //     //                             isFinnish ? 'Istuntoaika' : 'Session time',
+    //     //     segmentsEdited: isEnglish ? 'Segments edited' :
+    //     //         isGerman ? 'Segmente bearbeitet' :
+    //     //             isFrench ? 'Segments mod.' :
+    //     //                 isSpanish ? 'Segmentos editados' :
+    //     //                     isItalian ? 'Segmenti modificati' :
+    //     //                         isDutch ? 'Segmenten bewerkt' :
+    //     //                             isFinnish ? 'Segmenttejä muokattu' : 'Segmente bearbeitet',
+    //     //     totalEdits: isEnglish ? 'Total edits' :
+    //     //         isGerman ? 'Total edits' :
+    //     //             isFrench ? 'Total modifs' :
+    //     //                 isSpanish ? 'Total ediciones' :
+    //     //                     isItalian ? 'Totale modifiche' :
+    //     //                         isDutch ? 'Totaal bewerkingen' :
+    //     //                             isFinnish ? 'Muokkauksia yhteensä' : 'Total edits',
+    //     //     maxDailyEdits: isEnglish ? 'Max daily edits' :
+    //     //         isGerman ? 'Max Tagesedits' :
+    //     //             isFrench ? 'Max quot.' :
+    //     //                 isSpanish ? 'Máx. diarias' :
+    //     //                     isItalian ? 'Max giornaliere' :
+    //     //                         isDutch ? 'Max dagelijks' :
+    //     //                             isFinnish ? 'Maks. päivittäin' : 'Max Tagesedits',
+    //     //     currentStreak: isEnglish ? 'Current streak' :
+    //     //         isGerman ? 'Aktuelle Serie' :
+    //     //             isFrench ? 'Série actu.' :
+    //     //                 isSpanish ? 'Racha actual' :
+    //     //                     isItalian ? 'Serie attuale' :
+    //     //                         isDutch ? 'Huidige reeks' :
+    //     //                             isFinnish ? 'Nykyinen putki' : 'Current streak',
+    //     //     days: isEnglish ? 'days' :
+    //     //         isGerman ? 'Tage' :
+    //     //             isFrench ? 'j.' :
+    //     //                 isSpanish ? 'días' :
+    //     //                     isItalian ? 'giorni' :
+    //     //                         isDutch ? 'dagen' :
+    //     //                             isFinnish ? 'päivää' : 'Tage',
+    //     //     avgLast7Days: isEnglish ? 'Avg last 7 days' :
+    //     //         isGerman ? 'Ø letzte 7 Tage' :
+    //     //             isFrench ? 'Moy. 7j' :
+    //     //                 isSpanish ? 'Prom. 7 días' :
+    //     //                     isItalian ? 'Media 7 giorni' :
+    //     //                         isDutch ? 'Gem. 7 dagen' :
+    //     //                             isFinnish ? 'Ka. 7 päivää' : 'Ø letzte 7 Tage',
+    //     //     avgLast30Days: isEnglish ? 'Avg last 30 days' :
+    //     //         isGerman ? 'Ø letzte 30 Tage' :
+    //     //             isFrench ? 'Moy. 30j' :
+    //     //                 isSpanish ? 'Prom. 30 días' :
+    //     //                     isItalian ? 'Media 30 giorni' :
+    //     //                         isDutch ? 'Gem. 30 dagen' :
+    //     //                             isFinnish ? 'Ka. 30 päivää' : 'Ø letzte 30 Tage',
+    //     //     avgLast90Days: isEnglish ? 'Avg last 90 days' :
+    //     //         isGerman ? 'Ø letzte 90 Tage' :
+    //     //             isFrench ? 'Moy. 90j' :
+    //     //                 isSpanish ? 'Prom. 90 días' :
+    //     //                     isItalian ? 'Media 90 giorni' :
+    //     //                         isDutch ? 'Gem. 90 dagen' :
+    //     //                             isFinnish ? 'Ka. 90 päivää' : 'Ø letzte 90 Tage',
+    //     //     segmentEdits: isEnglish ? 'Segment edits' :
+    //     //         isGerman ? 'Segment edits' :
+    //     //             isFrench ? 'Modif. seg.' :
+    //     //                 isSpanish ? 'Edic. segmentos' :
+    //     //                     isItalian ? 'Modif. segmenti' :
+    //     //                         isDutch ? 'Segment bewerkingen' :
+    //     //                             isFinnish ? 'Segmenttimuokkaukset' : 'Segment edits',
+    //     //     placeEdits: isEnglish ? 'Place edits' :
+    //     //         isGerman ? 'Place edits' :
+    //     //             isFrench ? 'Modif. lieux' :
+    //     //                 isSpanish ? 'Edic. lugares' :
+    //     //                     isItalian ? 'Modif. luoghi' :
+    //     //                         isDutch ? 'Plaats bewerkingen' :
+    //     //                             isFinnish ? 'Paikkamuokkaukset' : 'Place edits',
+    //     //     houseNumberEdits: isEnglish ? 'House number edits' :
+    //     //         isGerman ? 'Hausnummern Edits' :
+    //     //             isFrench ? 'Modif. num. maison' :
+    //     //                 isSpanish ? 'Edic. núm. casa' :
+    //     //                     isItalian ? 'Modif. num. civici' :
+    //     //                         isDutch ? 'Huisnummer bewerkingen' :
+    //     //                             isFinnish ? 'Osoitenumeromuokkaukset' : 'House number edits',
+    //     //     totalMapEdits: isEnglish ? 'Total map edits' :
+    //     //         isGerman ? 'Karten-Edits gesamt' :
+    //     //             isFrench ? 'Total mod. carte' :
+    //     //                 isSpanish ? 'Total edic. mapa' :
+    //     //                     isItalian ? 'Totale modif. mappa' :
+    //     //                         isDutch ? 'Totaal kaart bewerkingen' :
+    //     //                             isFinnish ? 'Karttamuokkauksia yhteensä' : 'Karten-Edits gesamt',
+    //     //     ursClosed: isEnglish ? 'URs closed' :
+    //     //         isGerman ? 'URs closed' :
+    //     //             isFrench ? 'URs clôtu.' :
+    //     //                 isSpanish ? 'URs cerrados' :
+    //     //                     isItalian ? 'UR chiusi' :
+    //     //                         isDutch ? 'URs gesloten' :
+    //     //                             isFinnish ? 'URit suljettu' : 'URs closed',
+    //     //     pursClosed: isEnglish ? 'PURs closed' :
+    //     //         isGerman ? 'PURs closed' :
+    //     //             isFrench ? 'PURs clôtu.' :
+    //     //                 isSpanish ? 'PURs cerrados' :
+    //     //                     isItalian ? 'PUR chiusi' :
+    //     //                         isDutch ? 'PURs gesloten' :
+    //     //                             isFinnish ? 'PURit suljettu' : 'PURs closed',
+    //     //     mpsClosed: isEnglish ? 'MPs closed' :
+    //     //         isGerman ? 'MPs closed' :
+    //     //             isFrench ? 'MPs clôtu.' :
+    //     //                 isSpanish ? 'MPs cerrados' :
+    //     //                     isItalian ? 'MP chiusi' :
+    //     //                         isDutch ? 'MPs gesloten' :
+    //     //                             isFinnish ? 'MPt suljettu' : 'MPs closed',
+    //     //     totalClosures: isEnglish ? 'Total closures' :
+    //     //         isGerman ? 'Schließungen gesamt' :
+    //     //             isFrench ? 'Total clôtu.' :
+    //     //                 isSpanish ? 'Total cierres' :
+    //     //                     isItalian ? 'Totale chiusure' :
+    //     //                         isDutch ? 'Totaal sluitingen' :
+    //     //                             isFinnish ? 'Sulkemisia yhteensä' : 'Schließungen gesamt',
+    //     //     // Zeit-Tracking Texte
+    //     //     timeTracking: isEnglish ? 'Time Tracking' :
+    //     //         isGerman ? 'Zeit-Tracking' :
+    //     //             isFrench ? 'Suivi du temps' :
+    //     //                 isSpanish ? 'Seguimiento de tiempo' :
+    //     //                     isItalian ? 'Tracciamento tempo' :
+    //     //                         isDutch ? 'Tijdregistratie' :
+    //     //                             isFinnish ? 'Ajanseuranta' : 'Time Tracking',
+    //     //     enableTimeTracking: isEnglish ? 'Enable time tracking' :
+    //     //         isGerman ? 'Zeit-Tracking aktivieren' :
+    //     //             isFrench ? 'Activer le suivi du temps' :
+    //     //                 isSpanish ? 'Activar seguimiento de tiempo' :
+    //     //                     isItalian ? 'Attiva tracciamento tempo' :
+    //     //                         isDutch ? 'Tijdregistratie inschakelen' :
+    //     //                             isFinnish ? 'Ota ajanseuranta käyttöön' : 'Zeit-Tracking aktivieren',
+    //     //     saveCurrentTime: isEnglish ? 'Save Current Time' :
+    //     //         isGerman ? 'Aktuelle Zeit speichern' :
+    //     //             isFrench ? 'Sauvegarder le temps actuel' :
+    //     //                 isSpanish ? 'Guardar tiempo actual' :
+    //     //                     isItalian ? 'Salva tempo corrente' :
+    //     //                         isDutch ? 'Huidige tijd opslaan' :
+    //     //                             isFinnish ? 'Tallenna nykyinen aika' : 'Save Current Time',
+    //     //     timeSaved: isEnglish ? 'Time saved successfully!' :
+    //     //         isGerman ? 'Zeit erfolgreich gespeichert!' :
+    //     //             isFrench ? 'Temps sauvegardé avec succès!' :
+    //     //                 isSpanish ? '¡Tiempo guardado exitosamente!' :
+    //     //                     isItalian ? 'Tempo salvato con successo!' :
+    //     //                         isDutch ? 'Tijd succesvol opgeslagen!' :
+    //     //                             isFinnish ? 'Aika tallennettu onnistuneesti!' : 'Time saved successfully!',
+    //     //     sessionHistory: isEnglish ? 'Session History' :
+    //     //         isGerman ? 'Session-Verlauf' :
+    //     //             isFrench ? 'Historique des sessions' :
+    //     //                 isSpanish ? 'Historial de sesiones' :
+    //     //                     isItalian ? 'Cronologia sessioni' :
+    //     //                         isDutch ? 'Sessiegeschiedenis' :
+    //     //                             isFinnish ? 'Istuntohistoria' : 'Session History',
+    //     //     date: isEnglish ? 'Date' :
+    //     //         isGerman ? 'Datum' :
+    //     //             isFrench ? 'Date' :
+    //     //                 isSpanish ? 'Fecha' :
+    //     //                     isItalian ? 'Data' :
+    //     //                         isDutch ? 'Datum' :
+    //     //                             isFinnish ? 'Päivämäärä' : 'Date',
+    //     //     duration: isEnglish ? 'Duration' :
+    //     //         isGerman ? 'Dauer' :
+    //     //             isFrench ? 'Durée' :
+    //     //                 isSpanish ? 'Duración' :
+    //     //                     isItalian ? 'Durata' :
+    //     //                         isDutch ? 'Duur' :
+    //     //                             isFinnish ? 'Kesto' : 'Duration',
+    //     //     segments: isEnglish ? `Segments (${getDistanceUnit()})` :
+    //     //         isGerman ? `Segmente (${getDistanceUnit()})` :
+    //     //             isFrench ? `Segments (${getDistanceUnit()})` :
+    //     //                 isSpanish ? `Segmentos (${getDistanceUnit()})` :
+    //     //                     isItalian ? `Segmenti (${getDistanceUnit()})` :
+    //     //                         isDutch ? `Segmenten (${getDistanceUnit()})` :
+    //     //                             isFinnish ? `Segmentit (${getDistanceUnit()})` : `Segments (${getDistanceUnit()})`,
+    //     //     clearHistory: isEnglish ? 'Clear History' :
+    //     //         isGerman ? 'Verlauf löschen' :
+    //     //             isFrench ? 'Effacer l\\\'historique' :
+    //     //                 isSpanish ? 'Borrar historial' :
+    //     //                     isItalian ? 'Cancella cronologia' :
+    //     //                         isDutch ? 'Geschiedenis wissen' :
+    //     //                             isFinnish ? 'Tyhjennä historia' : 'Verlauf löschen',
+    //     //     confirmClear: isEnglish ? 'Are you sure you want to clear all session history?' :
+    //     //         isGerman ? 'Sind Sie sicher, dass Sie den gesamten Session-Verlauf löschen möchten?' :
+    //     //             isFrench ? 'Êtes-vous sûr de vouloir effacer tout l\\\'historique des sessions?' :
+    //     //                 isSpanish ? '¿Está seguro de que desea borrar todo el historial de sesiones?' :
+    //     //                     isItalian ? 'Sei sicuro di voler cancellare tutta la cronologia delle sessioni?' :
+    //     //                         isDutch ? 'Weet u zeker dat u alle sessiegeschiedenis wilt wissen?' :
+    //     //                             isFinnish ? 'Haluatko varmasti tyhjentää koko istuntohistorian?' : 'Sind Sie sicher, dass Sie den gesamten Session-Verlauf löschen möchten?',
+    //     //     confirmDeleteSession: isEnglish ? 'Are you sure you want to delete this session?' :
+    //     //         isGerman ? 'Sind Sie sicher, dass Sie diese Session löschen möchten?' :
+    //     //             isFrench ? 'Êtes-vous sûr de vouloir supprimer cette session?' :
+    //     //                 isSpanish ? '¿Está seguro de que desea eliminar esta sesión?' :
+    //     //                     isItalian ? 'Sei sicuro di voler eliminare questa sessione?' :
+    //     //                         isDutch ? 'Weet u zeker dat u deze sessie wilt verwijderen?' :
+    //     //                             isFinnish ? 'Haluatko varmasti poistaa tämän istunnon?' : 'Sind Sie sicher, dass Sie diese Session löschen möchten?',
+    //     //     // Neue Texte für Pause und Sichtbarkeit
+    //     //     pauseTimeTracking: isEnglish ? 'Pause time' :
+    //     //         isGerman ? 'Zeit pausieren' :
+    //     //             isFrench ? 'Pause temps' :
+    //     //                 isSpanish ? 'Pausar tiempo' :
+    //     //                     isItalian ? 'Pausa tempo' :
+    //     //                         isDutch ? 'Tijd pauzeren' :
+    //     //                             isFinnish ? 'Keskeytä aika' : 'Zeit pausieren',
+    //     //     showTimeDisplay: isEnglish ? 'Show time display' :
+    //     //         isGerman ? 'Zeit anzeigen' :
+    //     //             isFrench ? 'Afficher le temps' :
+    //     //                 isSpanish ? 'Mostrar tiempo' :
+    //     //                     isItalian ? 'Mostra tempo' :
+    //     //                         isDutch ? 'Tijd tonen' :
+    //     //                             isFinnish ? 'Näytä aika' : 'Zeit anzeigen',
+    //     //     noDataAvailable: isEnglish ? 'No data available' :
+    //     //         isGerman ? 'Keine Daten verfügbar' :
+    //     //             isFrench ? 'Aucune donnée disponible' :
+    //     //                 isSpanish ? 'No hay datos disponibles' :
+    //     //                     isItalian ? 'Nessun dato disponibile' :
+    //     //                         isDutch ? 'Geen gegevens beschikbaar' :
+    //     //                             isFinnish ? 'Ei tietoja saatavilla' : 'No data available',
+    //     //     total: isEnglish ? 'Total' :
+    //     //         isGerman ? 'Gesamt' :
+    //     //             isFrench ? 'Total' :
+    //     //                 isSpanish ? 'Total' :
+    //     //                     isItalian ? 'Totale' :
+    //     //                         isDutch ? 'Totaal' :
+    //     //                             isFinnish ? 'Yhteensä' : 'Total',
+    //     //     sessions: isEnglish ? 'Sessions' :
+    //     //         isGerman ? 'Sessions' :
+    //     //             isFrench ? 'Sessions' :
+    //     //                 isSpanish ? 'Sesiones' :
+    //     //                     isItalian ? 'Sessioni' :
+    //     //                         isDutch ? 'Sessies' :
+    //     //                             isFinnish ? 'Istunnot' : 'Sessions',
+    //     //     edited: isEnglish ? 'edited' :
+    //     //         isGerman ? 'bearbeitet' :
+    //     //             isFrench ? 'modifié' :
+    //     //                 isSpanish ? 'editado' :
+    //     //                     isItalian ? 'modificato' :
+    //     //                         isDutch ? 'bewerkt' :
+    //     //                             isFinnish ? 'muokattu' : 'edited',
+    //     //     deleteSession: isEnglish ? 'Delete session' :
+    //     //         isGerman ? 'Session löschen' :
+    //     //             isFrench ? 'Supprimer la session' :
+    //     //                 isSpanish ? 'Eliminar sesión' :
+    //     //                     isItalian ? 'Elimina sessione' :
+    //     //                         isDutch ? 'Sessie verwijderen' :
+    //     //                             isFinnish ? 'Poista istunto' : 'Delete session',
+    //     //     day: isEnglish ? 'day' :
+    //     //         isGerman ? 'Tag' :
+    //     //             isFrench ? 'jour' :
+    //     //                 isSpanish ? 'día' :
+    //     //                     isItalian ? 'giorno' :
+    //     //                         isDutch ? 'dag' :
+    //     //                             isFinnish ? 'päivä' : 'day',
+    //     //     daysPlural: isEnglish ? 'days' :
+    //     //         isGerman ? 'Tage' :
+    //     //             isFrench ? 'jours' :
+    //     //                 isSpanish ? 'días' :
+    //     //                     isItalian ? 'giorni' :
+    //     //                         isDutch ? 'dagen' :
+    //     //                             isFinnish ? 'päivää' : 'days',
+    //     //     hour: isEnglish ? 'hour' :
+    //     //         isGerman ? 'Stunde' :
+    //     //             isFrench ? 'heure' :
+    //     //                 isSpanish ? 'hora' :
+    //     //                     isItalian ? 'ora' :
+    //     //                         isDutch ? 'uur' :
+    //     //                             isFinnish ? 'tunti' : 'hour',
+    //     //     hoursPlural: isEnglish ? 'hours' :
+    //     //         isGerman ? 'Stunden' :
+    //     //             isFrench ? 'heures' :
+    //     //                 isSpanish ? 'horas' :
+    //     //                     isItalian ? 'ore' :
+    //     //                         isDutch ? 'uur' :
+    //     //                             isFinnish ? 'tuntia' : 'hours',
+    //     //     and: isEnglish ? 'and' :
+    //     //         isGerman ? 'und' :
+    //     //             isFrench ? 'et' :
+    //     //                 isSpanish ? 'y' :
+    //     //                     isItalian ? 'e' :
+    //     //                         isDutch ? 'en' :
+    //     //                             isFinnish ? 'ja' : 'and'
+    //     // };
+    // }
     function log(message) {
         console.log('Edit Count Monitor:', message);
     }
-
     // Hilfsfunktion zur Berechnung von Durchschnittswerten
     function calculateAverage(array) {
-        if (!array || array.length === 0) return 0;
+        if (!array || array.length === 0)
+            return 0;
         const sum = array.reduce((a, b) => a + b, 0);
         return Math.round(sum / array.length);
     }
-
     // Hilfsfunktion zur Berechnung der letzten 7 Tage
     function getLast7DaysAverage(dailyEditCount) {
-        if (!dailyEditCount || dailyEditCount.length === 0) return 0;
+        if (!dailyEditCount || dailyEditCount.length === 0)
+            return 0;
         const last7Days = dailyEditCount.slice(-7);
         return calculateAverage(last7Days);
     }
-
     // Hilfsfunktion zur Berechnung der letzten 30 Tage
     function getLast30DaysAverage(dailyEditCount) {
-        if (!dailyEditCount || dailyEditCount.length === 0) return 0;
+        if (!dailyEditCount || dailyEditCount.length === 0)
+            return 0;
         const last30Days = dailyEditCount.slice(-30);
         return calculateAverage(last30Days);
     }
-
     // Hilfsfunktion zur Berechnung der letzten 90 Tage
     function getLast90DaysAverage(dailyEditCount) {
-        if (!dailyEditCount || dailyEditCount.length === 0) return 0;
+        if (!dailyEditCount || dailyEditCount.length === 0)
+            return 0;
         const last90Days = dailyEditCount.slice(-90);
         return calculateAverage(last90Days);
     }
-
     // Hilfsfunktion zur Berechnung des höchsten Tageswerts
     function getMaxDailyEdits(dailyEditCount) {
-        if (!dailyEditCount || dailyEditCount.length === 0) return 0;
+        if (!dailyEditCount || dailyEditCount.length === 0)
+            return 0;
         return Math.max(...dailyEditCount);
     }
-
     // Hilfsfunktion zur Berechnung der Streak (aufeinanderfolgende Tage mit Edits)
     function getCurrentStreak(dailyEditCount) {
-        if (!dailyEditCount || dailyEditCount.length === 0) return 0;
+        if (!dailyEditCount || dailyEditCount.length === 0)
+            return 0;
         let streak = 0;
         for (let i = dailyEditCount.length - 1; i >= 0; i--) {
             if (dailyEditCount[i] > 0) {
                 streak++;
-            } else {
+            }
+            else {
                 break;
             }
         }
         return streak;
     }
-
     // Hilfsfunktion zur Formatierung der Sitzungszeit
     function formatSessionTime(milliseconds) {
         const totalSeconds = Math.floor(milliseconds / 1000);
         const hours = Math.floor(totalSeconds / 3600);
         const minutes = Math.floor((totalSeconds % 3600) / 60);
         const seconds = totalSeconds % 60;
-
         if (hours > 0) {
             return `${hours}h ${minutes}m`;
-        } else if (minutes > 0) {
+        }
+        else if (minutes > 0) {
             return `${minutes}m ${seconds}s`;
-        } else {
+        }
+        else {
             return `${seconds}s`;
         }
     }
-
     // Hilfsfunktion zur Berechnung der Distanz zwischen zwei Punkten (Haversine-Formel)
-    function calculateDistance(lat1, lon1, lat2, lon2) {
+    function _calculateDistance(lat1, lon1, lat2, lon2) {
         const R = 6371; // Erdradius in km
         const dLat = (lat2 - lat1) * Math.PI / 180;
         const dLon = (lon2 - lon1) * Math.PI / 180;
-        const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-                  Math.sin(dLon/2) * Math.sin(dLon/2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
     }
-
     // Segment length tracking based on selection changes
-    let selectedSegmentIds = new Set();
-
+    let _selectedSegmentIds = new Set();
     function trackSegmentEdits() {
         try {
             console.log('[WECM] Setting up segment tracking...');
-
             // Handler function for selection changes
-            const handleSelectionChange = function() {
+            const handleSelectionChange = () => {
                 try {
                     console.log('[WECM] Selection changed event triggered!');
-
                     // Get selected features using the recommended WME API
-                    let selectedFeatures = [];
-                    try {
-                        if (W && W.selectionManager) {
-                            // Use getSelectedWMEFeatures() as recommended by WME
-                            if (typeof W.selectionManager.getSelectedWMEFeatures === 'function') {
-                                selectedFeatures = W.selectionManager.getSelectedWMEFeatures();
-                            } else {
-                                selectedFeatures = W.selectionManager.getSelectedFeatures();
+                    // let selectedFeatures = [];
+                    // try {
+                    //     if (W && W.selectionManager) {
+                    //         // Use getSelectedWMEFeatures() as recommended by WME
+                    //         if (typeof W.selectionManager.getSelectedWMEFeatures === 'function') {
+                    //             selectedFeatures = W.selectionManager.getSelectedWMEFeatures();
+                    //         } else {
+                    //             selectedFeatures = W.selectionManager.getSelectedFeatures();
+                    //         }
+                    //         console.log(`[WECM] Got ${selectedFeatures.length} selected features`);
+                    //     }
+                    // } catch (error) {
+                    //     console.warn('[WECM] Could not get selected features:', error);
+                    //     return;
+                    // }
+                    // // Validiere dass selectedFeatures ein Array ist
+                    // if (!selectedFeatures || !Array.isArray(selectedFeatures)) {
+                    //     console.warn('[WECM] Invalid selectedFeatures in selection-changed event');
+                    //     return;
+                    // }
+                    const selectedFeatures = sdk.Editing.getSelection();
+                    const currentSegmentIds = new Set();
+                    if (selectedFeatures?.objectType === 'segment') {
+                        for (const segmentId of selectedFeatures.ids) {
+                            if (!segmentId) {
+                                console.warn('[WECM] Segment has no ID');
+                                return;
                             }
-                            console.log(`[WECM] Got ${selectedFeatures.length} selected features`);
-                        }
-                    } catch (error) {
-                        console.warn('[WECM] Could not get selected features:', error);
-                        return;
-                    }
-
-                        // Validiere dass selectedFeatures ein Array ist
-                        if (!selectedFeatures || !Array.isArray(selectedFeatures)) {
-                            console.warn('[WECM] Invalid selectedFeatures in selection-changed event');
-                            return;
-                        }
-
-                        const currentSegmentIds = new Set();
-
-                        selectedFeatures.forEach((feature, index) => {
-                            try {
-                                // WME Feature objects have model property with the actual data
-                                const model = feature.model || feature;
-
-                                // Check if this is a segment (use featureType instead of type)
-                                if (!model || model.featureType !== 'segment') {
-                                    return;
+                            currentSegmentIds.add(segmentId);
+                            // Calculate and cache segment length if not already cached
+                            // Note: We only CACHE the length here, not add it to totals
+                            // Totals are updated only when segments are actually saved
+                            if (!segmentLengthCache.has(segmentId)) {
+                                console.log(`[WECM] New segment selected: ${segmentId}`);
+                                const segmentLength = calculateSegmentLength(segmentId);
+                                if (segmentLength > 0) {
+                                    // Only cache the length, don't add to totals yet
+                                    segmentLengthCache.set(segmentId, segmentLength);
+                                    console.log(`[WECM] ✓ Segment ${segmentId} cached (${formatDistance(segmentLength, 3)})`);
+                                    console.log(`[WECM]   Will be counted when saved`);
                                 }
-
-                                const segmentId = model.id;
-                                if (!segmentId) {
-                                    console.warn('[WECM] Segment has no ID');
-                                    return;
+                                else {
+                                    console.warn(`[WECM] Segment ${segmentId} has zero length, not cached`);
                                 }
-
-                                currentSegmentIds.add(segmentId);
-
-                                // Calculate and cache segment length if not already cached
-                                // Note: We only CACHE the length here, not add it to totals
-                                // Totals are updated only when segments are actually saved
-                                if (!segmentLengthCache.has(segmentId)) {
-                                    console.log(`[WECM] New segment selected: ${segmentId}`);
-
-                                    const segmentLength = calculateSegmentLength(model);
-
-                                    if (segmentLength > 0) {
-                                        // Only cache the length, don't add to totals yet
-                                        segmentLengthCache.set(segmentId, segmentLength);
-                                        console.log(`[WECM] ✓ Segment ${segmentId} cached (${formatDistance(segmentLength, 3)})`);
-                                        console.log(`[WECM]   Will be counted when saved`);
-                                    } else {
-                                        console.warn(`[WECM] Segment ${segmentId} has zero length, not cached`);
-                                    }
-                                } else {
-                                    console.log(`[WECM] Segment ${segmentId} already in cache (${formatDistance(segmentLengthCache.get(segmentId), 3)})`);
-                                }
-                            } catch (featureError) {
-                                console.error(`[WECM] Error processing feature in selection:`, featureError);
                             }
-                        });
-
-                        selectedSegmentIds = currentSegmentIds;
-
-                    } catch (handlerError) {
-                        console.error('[WECM] Error in selection-changed handler:', handlerError);
+                            else {
+                                console.log(`[WECM] Segment ${segmentId} already in cache (${formatDistance(segmentLengthCache.get(segmentId), 3)})`);
+                            }
+                        }
                     }
+                    _selectedSegmentIds = currentSegmentIds;
+                }
+                catch (handlerError) {
+                    console.error('[WECM] Error in selection-changed handler:', handlerError);
+                }
             };
-
             // Register event handler using SDK Events
             sdk.Events.on({
                 eventName: 'wme-selection-changed',
                 eventHandler: handleSelectionChange
             });
-
             // Also register directly on W.selectionManager as fallback
-            if (W && W.selectionManager && W.selectionManager.events) {
-                W.selectionManager.events.register('selectionchanged', null, handleSelectionChange);
-                console.log('[WECM] ✓ Registered direct selectionManager event listener');
-            }
-
+            // Shouldn't be necessary
+            // if (W && W.selectionManager && W.selectionManager.events) {
+            //     W.selectionManager.events.register('selectionchanged', null, handleSelectionChange);
+            //     console.log('[WECM] ✓ Registered direct selectionManager event listener');
+            // }
             console.log('[WECM] ✓ Segment tracking setup complete');
-
             // Track when segments are saved/edited
             sdk.Events.on({
                 eventName: 'wme-save-finished',
-                eventHandler: function(result) {
+                eventHandler: (result) => {
                     try {
                         // Log save event received
                         console.log('[WECM] ========================================');
                         console.log('[WECM] Save finished event received');
-                        console.log(`[WECM] Save result: ${result && result.success ? 'success' : 'unknown'}`);
-
+                        console.log(`[WECM] Save result: ${result?.success ? 'success' : 'unknown'}`);
                         // Log cache state before processing
                         console.log(`[WECM] Cache before save: ${segmentLengthCache.size} segments`);
                         if (segmentLengthCache.size > 0) {
                             console.log(`[WECM] Cached segment IDs: ${Array.from(segmentLengthCache.keys()).join(', ')}`);
                         }
-
                         // Add cached segment lengths to session totals (only on successful save)
                         if (segmentLengthCache.size > 0) {
                             let savedLength = 0;
@@ -783,21 +1147,18 @@
                                 savedLength += length;
                                 console.log(`[WECM] Adding segment ${segmentId}: ${formatDistance(length, 3)}`);
                             });
-
                             editedSegmentLength += savedLength;
                             sessionKilometers += savedLength;
-
                             console.log(`[WECM] ✓ Added ${formatDistance(savedLength, 3)} from ${segmentLengthCache.size} segments`);
                         }
-
                         // Clear cache after save to allow re-tracking of modified segments
                         segmentLengthCache.clear();
-
                         // Validate cache was cleared completely
                         if (segmentLengthCache.size === 0) {
                             console.log('[WECM] ✓ Cache cleared successfully after save');
                             console.log('[WECM] ✓ Segments can now be re-tracked on next selection');
-                        } else {
+                        }
+                        else {
                             console.error('[WECM] ✗ Cache clear failed, forcing clear');
                             segmentLengthCache = new Map();
                             if (segmentLengthCache.size === 0) {
@@ -805,301 +1166,268 @@
                                 console.log('[WECM] ✓ Segments can now be re-tracked on next selection');
                             }
                         }
-
                         // Log current session totals
                         console.log(`[WECM] Current session totals after save:`);
                         console.log(`[WECM]   editedSegmentLength: ${formatDistance(editedSegmentLength, 3)}`);
                         console.log(`[WECM]   sessionKilometers: ${formatDistance(sessionKilometers, 3)}`);
                         console.log(`[WECM]   Cache size: ${segmentLengthCache.size} segments`);
                         console.log('[WECM] ========================================');
-
-                    } catch (saveError) {
-                        console.error('[WECM] ✗ Error in wme-save-finished handler:', saveError);
-                        console.error('[WECM]   Error name:', saveError.name);
-                        console.error('[WECM]   Error message:', saveError.message);
-                        console.log('[WECM] ========================================');
+                    }
+                    catch (saveError) {
+                        if (saveError instanceof Error) {
+                            console.error('[WECM] ✗ Error in wme-save-finished handler:', saveError);
+                            console.error('[WECM]   Error name:', saveError.name);
+                            console.error('[WECM]   Error message:', saveError.message);
+                            console.log('[WECM] ========================================');
+                        }
+                        else {
+                            console.error('[WECM] ✗ Error in wme-save-finished handler:', saveError);
+                            console.log('[WECM] ========================================');
+                        }
                     }
                 }
             });
-
             console.log('[WECM] ✓ Segment tracking initialized successfully');
-
-        } catch (error) {
-            console.error('[WECM] ✗ Failed to initialize segment tracking:', error);
-            console.error('[WECM]   Error details:', error.message);
+        }
+        catch (error) {
+            let errorMessage = 'Unbekannter Fehler';
+            if (error instanceof Error) {
+                errorMessage = error.message;
+            }
+            else if (typeof error === 'string') {
+                errorMessage = error;
+            }
+            else if (error && typeof error === 'object' && 'message' in error) {
+                errorMessage = error.message;
+            }
+            console.error('[WECM] ✗ Failed to initialize segment tracking:', errorMessage);
+            console.error('[WECM]   Error details:', errorMessage);
         }
     }
-
-    // Convert geometry to GeoJSON format with multiple fallback strategies
-    function convertToGeoJSON(geometry, segmentId) {
-        try {
-            // Validierung: Prüfe ob Geometrie vorhanden ist
-            if (!geometry) {
-                console.warn(`[WECM] No geometry provided for conversion (segment ${segmentId})`);
-                return null;
-            }
-
-            // Strategie 1: Bereits GeoJSON-Format?
-            if (geometry.type && geometry.coordinates) {
-                // Validiere GeoJSON-Struktur
-                if ((geometry.type === 'LineString' || geometry.type === 'MultiLineString') &&
-                    Array.isArray(geometry.coordinates) && geometry.coordinates.length > 0) {
-                    console.log(`[WECM] Geometry already in GeoJSON format for segment ${segmentId}`);
-                    return geometry;
-                }
-            }
-
-            // Strategie 2: OpenLayers Geometrie mit WME SDK Konverter
-            if (geometry.getVertices && typeof geometry.getVertices === 'function') {
-                console.log(`[WECM] Detected OpenLayers geometry for segment ${segmentId}`);
-
-                // Versuche WME SDK Konverter
-                if (typeof W !== 'undefined' && W.userscripts && W.userscripts.toGeoJSONGeometry) {
-                    try {
-                        const geoJSON = W.userscripts.toGeoJSONGeometry(geometry);
-                        if (geoJSON && geoJSON.coordinates) {
-                            console.log(`[WECM] Successfully converted using W.userscripts.toGeoJSONGeometry for segment ${segmentId}`);
-                            return geoJSON;
-                        }
-                    } catch (error) {
-                        console.warn(`[WECM] W.userscripts.toGeoJSONGeometry failed for segment ${segmentId}:`, error);
-                    }
-                }
-
-                // Strategie 3: Manuelle Konvertierung von OpenLayers zu GeoJSON
-                try {
-                    const vertices = geometry.getVertices();
-                    if (vertices && Array.isArray(vertices) && vertices.length > 0) {
-                        console.log(`[WECM] Attempting manual conversion from OpenLayers for segment ${segmentId}`);
-
-                        // Konvertiere Vertices zu WGS84 Koordinaten
-                        const coordinates = vertices.map(vertex => {
-                            // Prüfe ob Vertex valide Koordinaten hat
-                            if (vertex && typeof vertex.x === 'number' && typeof vertex.y === 'number') {
-                                // OpenLayers verwendet Web Mercator (EPSG:900913), konvertiere zu WGS84 (EPSG:4326)
-                                if (typeof OpenLayers !== 'undefined' && OpenLayers.LonLat && OpenLayers.Projection) {
-                                    try {
-                                        const lonLat = new OpenLayers.LonLat(vertex.x, vertex.y)
-                                            .transform(
-                                                new OpenLayers.Projection("EPSG:900913"),
-                                                new OpenLayers.Projection("EPSG:4326")
-                                            );
-                                        return [lonLat.lon, lonLat.lat];
-                                    } catch (error) {
-                                        console.warn(`[WECM] OpenLayers transform failed for vertex, using raw coordinates:`, error);
-                                        // Fallback: Verwende rohe Koordinaten (möglicherweise bereits in WGS84)
-                                        return [vertex.x, vertex.y];
-                                    }
-                                } else {
-                                    // OpenLayers nicht verfügbar, verwende rohe Koordinaten
-                                    console.warn(`[WECM] OpenLayers not available, using raw coordinates for segment ${segmentId}`);
-                                    return [vertex.x, vertex.y];
-                                }
-                            }
-                            return null;
-                        }).filter(coord => coord !== null);
-
-                        // Validiere konvertierte Koordinaten
-                        if (coordinates.length >= 2) {
-                            const geoJSON = {
-                                type: 'LineString',
-                                coordinates: coordinates
-                            };
-                            console.log(`[WECM] Manual conversion successful for segment ${segmentId}, ${coordinates.length} points`);
-                            return geoJSON;
-                        } else {
-                            console.warn(`[WECM] Insufficient coordinates after conversion for segment ${segmentId}: ${coordinates.length} points`);
-                        }
-                    }
-                } catch (error) {
-                    console.warn(`[WECM] Manual conversion failed for segment ${segmentId}:`, error);
-                }
-            }
-
-            // Strategie 4: Direkter Zugriff auf coordinates Property (falls vorhanden)
-            if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
-                console.log(`[WECM] Found coordinates array directly on geometry for segment ${segmentId}`);
-                // Versuche Typ zu erraten basierend auf Struktur
-                if (geometry.coordinates.length >= 2) {
-                    // Prüfe ob es ein Array von Koordinaten-Paaren ist
-                    if (Array.isArray(geometry.coordinates[0]) && geometry.coordinates[0].length >= 2) {
-                        return {
-                            type: 'LineString',
-                            coordinates: geometry.coordinates
-                        };
-                    }
-                }
-            }
-
-            // Keine erfolgreiche Konvertierung möglich
-            console.warn(`[WECM] Unable to convert geometry to GeoJSON for segment ${segmentId}`);
-            return null;
-
-        } catch (error) {
-            console.error(`[WECM] Error in convertToGeoJSON for segment ${segmentId}:`, error);
-            return null;
-        }
-    }
-
+    // // Convert geometry to GeoJSON format with multiple fallback strategies
+    // function convertToGeoJSON(geometry: { type: string; coordinates: string | any[]; getVertices: () => any; }, segmentId: any) {
+    //     try {
+    //         // Validierung: Prüfe ob Geometrie vorhanden ist
+    //         if (!geometry) {
+    //             console.warn(`[WECM] No geometry provided for conversion (segment ${segmentId})`);
+    //             return null;
+    //         }
+    //         // Strategie 1: Bereits GeoJSON-Format?
+    //         if (geometry.type && geometry.coordinates) {
+    //             // Validiere GeoJSON-Struktur
+    //             if ((geometry.type === 'LineString' || geometry.type === 'MultiLineString') &&
+    //                 Array.isArray(geometry.coordinates) && geometry.coordinates.length > 0) {
+    //                 console.log(`[WECM] Geometry already in GeoJSON format for segment ${segmentId}`);
+    //                 return geometry;
+    //             }
+    //         }
+    //         // Strategie 2: OpenLayers Geometrie mit WME SDK Konverter
+    //         if (geometry.getVertices && typeof geometry.getVertices === 'function') {
+    //             console.log(`[WECM] Detected OpenLayers geometry for segment ${segmentId}`);
+    //             // Versuche WME SDK Konverter
+    //             if (typeof W !== 'undefined' && W.userscripts && W.userscripts.toGeoJSONGeometry) {
+    //                 try {
+    //                     const geoJSON = W.userscripts.toGeoJSONGeometry(geometry);
+    //                     if (geoJSON && geoJSON.coordinates) {
+    //                         console.log(`[WECM] Successfully converted using W.userscripts.toGeoJSONGeometry for segment ${segmentId}`);
+    //                         return geoJSON;
+    //                     }
+    //                 } catch (error) {
+    //                     console.warn(`[WECM] W.userscripts.toGeoJSONGeometry failed for segment ${segmentId}:`, error);
+    //                 }
+    //             }
+    //             // Strategie 3: Manuelle Konvertierung von OpenLayers zu GeoJSON
+    //             try {
+    //                 const vertices = geometry.getVertices();
+    //                 if (vertices && Array.isArray(vertices) && vertices.length > 0) {
+    //                     console.log(`[WECM] Attempting manual conversion from OpenLayers for segment ${segmentId}`);
+    //                     // Konvertiere Vertices zu WGS84 Koordinaten
+    //                     const coordinates = vertices.map(vertex => {
+    //                         // Prüfe ob Vertex valide Koordinaten hat
+    //                         if (vertex && typeof vertex.x === 'number' && typeof vertex.y === 'number') {
+    //                             // OpenLayers verwendet Web Mercator (EPSG:900913), konvertiere zu WGS84 (EPSG:4326)
+    //                             if (typeof OpenLayers !== 'undefined' && OpenLayers.LonLat && OpenLayers.Projection) {
+    //                                 try {
+    //                                     const lonLat = new OpenLayers.LonLat(vertex.x, vertex.y)
+    //                                         .transform(
+    //                                             new OpenLayers.Projection("EPSG:900913"),
+    //                                             new OpenLayers.Projection("EPSG:4326")
+    //                                         );
+    //                                     return [lonLat.lon, lonLat.lat];
+    //                                 } catch (error) {
+    //                                     console.warn(`[WECM] OpenLayers transform failed for vertex, using raw coordinates:`, error);
+    //                                     // Fallback: Verwende rohe Koordinaten (möglicherweise bereits in WGS84)
+    //                                     return [vertex.x, vertex.y];
+    //                                 }
+    //                             } else {
+    //                                 // OpenLayers nicht verfügbar, verwende rohe Koordinaten
+    //                                 console.warn(`[WECM] OpenLayers not available, using raw coordinates for segment ${segmentId}`);
+    //                                 return [vertex.x, vertex.y];
+    //                             }
+    //                         }
+    //                         return null;
+    //                     }).filter(coord => coord !== null);
+    //                     // Validiere konvertierte Koordinaten
+    //                     if (coordinates.length >= 2) {
+    //                         const geoJSON = {
+    //                             type: 'LineString',
+    //                             coordinates: coordinates
+    //                         };
+    //                         console.log(`[WECM] Manual conversion successful for segment ${segmentId}, ${coordinates.length} points`);
+    //                         return geoJSON;
+    //                     } else {
+    //                         console.warn(`[WECM] Insufficient coordinates after conversion for segment ${segmentId}: ${coordinates.length} points`);
+    //                     }
+    //                 }
+    //             } catch (error) {
+    //                 console.warn(`[WECM] Manual conversion failed for segment ${segmentId}:`, error);
+    //             }
+    //         }
+    //         // Strategie 4: Direkter Zugriff auf coordinates Property (falls vorhanden)
+    //         if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
+    //             console.log(`[WECM] Found coordinates array directly on geometry for segment ${segmentId}`);
+    //             // Versuche Typ zu erraten basierend auf Struktur
+    //             if (geometry.coordinates.length >= 2) {
+    //                 // Prüfe ob es ein Array von Koordinaten-Paaren ist
+    //                 if (Array.isArray(geometry.coordinates[0]) && geometry.coordinates[0].length >= 2) {
+    //                     return {
+    //                         type: 'LineString',
+    //                         coordinates: geometry.coordinates
+    //                     };
+    //                 }
+    //             }
+    //         }
+    //         // Keine erfolgreiche Konvertierung möglich
+    //         console.warn(`[WECM] Unable to convert geometry to GeoJSON for segment ${segmentId}`);
+    //         return null;
+    //     } catch (error) {
+    //         console.error(`[WECM] Error in convertToGeoJSON for segment ${segmentId}:`, error);
+    //         return null;
+    //     }
+    // }
     // Calculate accurate segment length using geometry - IMPROVED VERSION
-    function calculateSegmentLength(feature) {
+    function calculateSegmentLength(segmentId) {
+        // try {
+        let segment;
         try {
-            // Handle both feature objects and model objects
-            const segmentId = feature.id;
-
-            if (!segmentId) {
-                console.warn('[WECM] Invalid feature object provided - no ID found');
-                return 0;
-            }
-
-            console.log(`[WECM] ======================================== `);
-            console.log(`[WECM] Processing segment ${segmentId}`);
-
-            // Try to get segment from W.model first (most reliable)
-            let segment = null;
-            if (typeof W !== 'undefined' && W.model && W.model.segments) {
-                segment = W.model.segments.getObjectById(segmentId);
-            }
-
-            // Fallback to SDK DataModel
-            if (!segment) {
-                try {
-                    segment = sdk.DataModel.Segments.getById({ segmentId: segmentId });
-                } catch (error) {
-                    console.warn(`[WECM] Could not get segment from DataModel:`, error);
-                }
-            }
-
-            if (!segment || !segment.geometry) {
-                console.warn(`[WECM] ✗ No segment or geometry found for ${segmentId}`);
-                console.log(`[WECM] ========================================`);
-                return 0;
-            }
-
-            const geometry = segment.geometry;
-            console.log(`[WECM] ✓ Got geometry for segment ${segmentId}`);
-
-            // Calculate length directly from OpenLayers geometry
-            let totalLength = 0;
-
-            // Always use vertices for accurate geodetic calculation
-            // Note: geometry.getLength() returns length in projection units, not meters!
-            if (geometry.getVertices && typeof geometry.getVertices === 'function') {
-                const vertices = geometry.getVertices();
-                if (vertices && vertices.length >= 2) {
-                    console.log(`[WECM] Calculating from ${vertices.length} vertices`);
-
-                    for (let i = 1; i < vertices.length; i++) {
-                        const p1 = vertices[i - 1];
-                        const p2 = vertices[i];
-
-                        if (p1 && p2 && typeof p1.x === 'number' && typeof p1.y === 'number') {
-                            // Transform from Web Mercator to WGS84
-                            const lon1 = p1.x * 180 / 20037508.34;
-                            const lat1 = (Math.atan(Math.exp(p1.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
-                            const lon2 = p2.x * 180 / 20037508.34;
-                            const lat2 = (Math.atan(Math.exp(p2.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
-
-                            // Calculate distance using Haversine formula
-                            totalLength += calculateDistance(lat1, lon1, lat2, lon2);
-                        }
-                    }
-                    console.log(`[WECM] ✓ Calculated from vertices: ${formatDistance(totalLength, 3)}`);
-                } else {
-                    console.warn(`[WECM] ✗ Insufficient vertices: ${vertices ? vertices.length : 0}`);
-                }
-            }
-            // Last fallback: Try GeoJSON coordinates
-            else if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
-                console.log(`[WECM] Using GeoJSON coordinates`);
-                const geoJSON = { type: 'LineString', coordinates: geometry.coordinates };
-                totalLength = calculateGeometryLength(geoJSON);
-                console.log(`[WECM] ✓ Calculated from GeoJSON: ${formatDistance(totalLength, 3)}`);
-            }
-            else {
-                console.warn(`[WECM] ✗ Unknown geometry format for segment ${feature.id}`);
-            }
-
-            console.log(`[WECM] ✓ Final length: ${formatDistance(totalLength, 3)}`);
-            console.log(`[WECM] ========================================`);
-            return totalLength;
-
-        } catch (error) {
-            console.error(`[WECM] ✗ Error calculating segment length:`, error);
+            segment = sdk.DataModel.Segments.getById({ segmentId: segmentId });
+        }
+        catch (error) {
+            console.warn(`[WECM] Could not get segment from DataModel:`, error);
+        }
+        if (!segment?.geometry) {
+            console.warn(`[WECM] ✗ No segment or geometry found for ${segmentId}`);
             console.log(`[WECM] ========================================`);
             return 0;
         }
+        return segment.length;
+        // const geometry = segment.geometry;
+        // console.log(`[WECM] ✓ Got geometry for segment ${segmentId}`);
+        // // Calculate length directly from OpenLayers geometry
+        // let totalLength = 0;
+        // // Always use vertices for accurate geodetic calculation
+        // // Note: geometry.getLength() returns length in projection units, not meters!
+        // if (geometry.getVertices && typeof geometry.getVertices === 'function') {
+        //     const vertices = geometry.getVertices();
+        //     if (vertices && vertices.length >= 2) {
+        //         console.log(`[WECM] Calculating from ${vertices.length} vertices`);
+        //         for (let i = 1; i < vertices.length; i++) {
+        //             const p1 = vertices[i - 1];
+        //             const p2 = vertices[i];
+        //             if (p1 && p2 && typeof p1.x === 'number' && typeof p1.y === 'number') {
+        //                 // Transform from Web Mercator to WGS84
+        //                 const lon1 = p1.x * 180 / 20037508.34;
+        //                 const lat1 = (Math.atan(Math.exp(p1.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
+        //                 const lon2 = p2.x * 180 / 20037508.34;
+        //                 const lat2 = (Math.atan(Math.exp(p2.y * Math.PI / 20037508.34)) * 360 / Math.PI) - 90;
+        //                 // Calculate distance using Haversine formula
+        //                 totalLength += calculateDistance(lat1, lon1, lat2, lon2);
+        //             }
+        //         }
+        //         console.log(`[WECM] ✓ Calculated from vertices: ${formatDistance(totalLength, 3)}`);
+        //     } else {
+        //         console.warn(`[WECM] ✗ Insufficient vertices: ${vertices ? vertices.length : 0}`);
+        //     }
+        // }
+        // // Last fallback: Try GeoJSON coordinates
+        // else if (geometry.coordinates && Array.isArray(geometry.coordinates)) {
+        //     console.log(`[WECM] Using GeoJSON coordinates`);
+        //     const geoJSON = { type: 'LineString', coordinates: geometry.coordinates };
+        //     totalLength = calculateGeometryLength(geoJSON);
+        //     console.log(`[WECM] ✓ Calculated from GeoJSON: ${formatDistance(totalLength, 3)}`);
+        // }
+        // else {
+        //     console.warn(`[WECM] ✗ Unknown geometry format for segment ${feature.id}`);
+        // }
+        // console.log(`[WECM] ✓ Final length: ${formatDistance(totalLength, 3)}`);
+        // console.log(`[WECM] ========================================`);
+        // return totalLength;
+        // } catch (error) {
+        //     console.error(`[WECM] ✗ Error calculating segment length:`, error);
+        //     console.log(`[WECM] ========================================`);
+        //     return 0;
+        // }
     }
-
     // Calculate geometry length for different geometry types
-    function calculateGeometryLength(geometry) {
-        if (!geometry || !geometry.type || !geometry.coordinates) {
-            console.warn('[WECM] Invalid geometry provided to calculateGeometryLength');
-            return 0;
-        }
-
-        let totalLength = 0;
-
-        if (geometry.type === 'LineString') {
-            // Single LineString - calculate directly
-            totalLength = calculateLineStringLength(geometry.coordinates);
-        } else if (geometry.type === 'MultiLineString') {
-            // Multiple LineStrings - iterate and sum
-            geometry.coordinates.forEach(lineCoords => {
-                totalLength += calculateLineStringLength(lineCoords);
-            });
-        } else {
-            console.warn(`[WECM] Unsupported geometry type: ${geometry.type}`);
-            return 0;
-        }
-
-        return totalLength;
-    }
-
-    // Calculate length of a LineString coordinate array
-    function calculateLineStringLength(coordinates) {
-        // Prüfe, dass coordinates Array mindestens 2 Punkte enthält
-        if (!coordinates || !Array.isArray(coordinates) || coordinates.length < 2) {
-            console.warn('[WECM] Invalid coordinates array: must have at least 2 points');
-            return 0;
-        }
-
-        let length = 0;
-        for (let i = 1; i < coordinates.length; i++) {
-            // Validiere, dass jeder Punkt ein Array mit [lon, lat] ist
-            const prevPoint = coordinates[i-1];
-            const currPoint = coordinates[i];
-
-            if (!Array.isArray(prevPoint) || prevPoint.length < 2) {
-                console.warn(`[WECM] Invalid coordinate point at index ${i-1}: expected [lon, lat] array`);
-                continue;
-            }
-
-            if (!Array.isArray(currPoint) || currPoint.length < 2) {
-                console.warn(`[WECM] Invalid coordinate point at index ${i}: expected [lon, lat] array`);
-                continue;
-            }
-
-            // Extrahiere Koordinaten korrekt: [lon, lat] = coordinates[i]
-            const [lon1, lat1] = prevPoint;
-            const [lon2, lat2] = currPoint;
-
-            // Validiere dass Koordinaten Zahlen sind
-            if (typeof lon1 !== 'number' || typeof lat1 !== 'number' ||
-                typeof lon2 !== 'number' || typeof lat2 !== 'number') {
-                console.warn(`[WECM] Invalid coordinate values at index ${i-1} or ${i}: expected numbers`);
-                continue;
-            }
-
-            // Übergebe Koordinaten in korrekter Reihenfolge an calculateDistance (lat, lon, lat, lon)
-            length += calculateDistance(lat1, lon1, lat2, lon2);
-        }
-        return length;
-    }
-
+    // function calculateGeometryLength(geometry) {
+    //     if (!geometry || !geometry.type || !geometry.coordinates) {
+    //         console.warn('[WECM] Invalid geometry provided to calculateGeometryLength');
+    //         return 0;
+    //     }
+    //     let totalLength = 0;
+    //     if (geometry.type === 'LineString') {
+    //         // Single LineString - calculate directly
+    //         totalLength = calculateLineStringLength(geometry.coordinates);
+    //     } else if (geometry.type === 'MultiLineString') {
+    //         // Multiple LineStrings - iterate and sum
+    //         geometry.coordinates.forEach(lineCoords => {
+    //             totalLength += calculateLineStringLength(lineCoords);
+    //         });
+    //     } else {
+    //         console.warn(`[WECM] Unsupported geometry type: ${geometry.type}`);
+    //         return 0;
+    //     }
+    //     return totalLength;
+    // }
+    // // Calculate length of a LineString coordinate array
+    // function calculateLineStringLength(coordinates) {
+    //     // Prüfe, dass coordinates Array mindestens 2 Punkte enthält
+    //     if (!coordinates || !Array.isArray(coordinates) || coordinates.length < 2) {
+    //         console.warn('[WECM] Invalid coordinates array: must have at least 2 points');
+    //         return 0;
+    //     }
+    //     let length = 0;
+    //     for (let i = 1; i < coordinates.length; i++) {
+    //         // Validiere, dass jeder Punkt ein Array mit [lon, lat] ist
+    //         const prevPoint = coordinates[i - 1];
+    //         const currPoint = coordinates[i];
+    //         if (!Array.isArray(prevPoint) || prevPoint.length < 2) {
+    //             console.warn(`[WECM] Invalid coordinate point at index ${i - 1}: expected [lon, lat] array`);
+    //             continue;
+    //         }
+    //         if (!Array.isArray(currPoint) || currPoint.length < 2) {
+    //             console.warn(`[WECM] Invalid coordinate point at index ${i}: expected [lon, lat] array`);
+    //             continue;
+    //         }
+    //         // Extrahiere Koordinaten korrekt: [lon, lat] = coordinates[i]
+    //         const [lon1, lat1] = prevPoint;
+    //         const [lon2, lat2] = currPoint;
+    //         // Validiere dass Koordinaten Zahlen sind
+    //         if (typeof lon1 !== 'number' || typeof lat1 !== 'number' ||
+    //             typeof lon2 !== 'number' || typeof lat2 !== 'number') {
+    //             console.warn(`[WECM] Invalid coordinate values at index ${i - 1} or ${i}: expected numbers`);
+    //             continue;
+    //         }
+    //         // Übergebe Koordinaten in korrekter Reihenfolge an calculateDistance (lat, lon, lat, lon)
+    //         length += calculateDistance(lat1, lon1, lat2, lon2);
+    //     }
+    //     return length;
+    // }
     function updateEditCount() {
-        sdk.DataModel.Users.getUserProfile({ userName }).then(profile => {
-        // Add the counter div if it doesn't exist.
+        // Get localized text
+        const texts = getLocalizedText();
+        sdk.DataModel.Users.getUserProfile({ userName }).then((profile) => {
+            // Add the counter div if it doesn't exist.
             if ($('#wecm-count').length === 0) {
                 $outputElemContainer = $('<div>', { class: 'toolbar-button', style: 'font-weight: bold; font-size: 16px; border-radius: 10px; margin-left: 4px;' });
                 const $innerDiv = $('<div>', { class: 'item-container', style: 'padding-left: 10px; padding-right: 10px; cursor: default;' });
@@ -1113,10 +1441,11 @@
                 $innerDiv.append($outputElem);
                 $outputElemContainer.append($innerDiv);
                 if ($('#toolbar > div > div.secondary-toolbar > div.secondary-toolbar-actions > div.secondary-toolbar-actions-edit').length) {
-                // Production WME, as of 4/25/2023
+                    // Production WME, as of 4/25/2023
                     $('#toolbar > div > div.secondary-toolbar > div.secondary-toolbar-actions > div.secondary-toolbar-actions-edit').after($outputElemContainer);
-                } else {
-                // Beta WME, as of 4/25/2023
+                }
+                else {
+                    // Beta WME, as of 4/25/2023
                     $('#toolbar > div > div.secondary-toolbar > div:nth-child(1)').after($outputElemContainer);
                 }
                 $outputElem.tooltip({
@@ -1127,7 +1456,6 @@
                         + '<div class="wecm-tooltip-header"><b></b></div>'
                         + '<div class="wecm-tooltip-body tooltip-inner""></div></div>'
                 });
-
                 // Add real-time counter element if it doesn't exist
                 if ($('#wecm-realtime-counter').length === 0) {
                     const $realtimeContainer = $('<div>', {
@@ -1138,90 +1466,81 @@
                         class: 'item-container',
                         style: 'padding-left: 8px; padding-right: 8px; cursor: default;'
                     });
-
                     // Get localized tooltip text for real-time counter
-                    const lang = navigator.language.toLowerCase();
-                    const isEnglish = lang.startsWith('en');
-                    const isGerman = lang.startsWith('de');
-                    const isFrench = lang.startsWith('fr');
-                    const isSpanish = lang.startsWith('es');
-                    const isItalian = lang.startsWith('it');
-                    const isDutch = lang.startsWith('nl');
-                    const isFinnish = lang.startsWith('fi');
-
-                    const realtimeTooltip = isEnglish ? 'Current session time (updated every second)' :
-                                          isGerman ? 'Aktuelle Session-Zeit (wird jede Sekunde aktualisiert)' :
-                                          isFrench ? 'Temps de session actuel (mis à jour chaque seconde)' :
-                                          isSpanish ? 'Tiempo de sesión actual (actualizado cada segundo)' :
-                                          isItalian ? 'Tempo sessione corrente (aggiornato ogni secondo)' :
-                                          isDutch ? 'Huidige sessietijd (elke seconde bijgewerkt)' :
-                                          isFinnish ? 'Nykyinen istuntoaika (päivitetään joka sekunti)' : 'Current session time (updated every second)';
-
+                    // const lang = navigator.language.toLowerCase();
+                    // const isEnglish = lang.startsWith('en');
+                    // const isGerman = lang.startsWith('de');
+                    // const isFrench = lang.startsWith('fr');
+                    // const isSpanish = lang.startsWith('es');
+                    // const isItalian = lang.startsWith('it');
+                    // const isDutch = lang.startsWith('nl');
+                    // const isFinnish = lang.startsWith('fi');
+                    // const realtimeTooltip = isEnglish ? 'Current session time (updated every second)' :
+                    //     isGerman ? 'Aktuelle Session-Zeit (wird jede Sekunde aktualisiert)' :
+                    //         isFrench ? 'Temps de session actuel (mis à jour chaque seconde)' :
+                    //             isSpanish ? 'Tiempo de sesión actual (actualizado cada segundo)' :
+                    //                 isItalian ? 'Tempo sessione corrente (aggiornato ogni secondo)' :
+                    //                     isDutch ? 'Huidige sessietijd (elke seconde bijgewerkt)' :
+                    //                         isFinnish ? 'Nykyinen istuntoaika (päivitetään joka sekunti)' : 'Current session time (updated every second)';
                     $realtimeCounterElem = $('<span>', {
                         id: 'wecm-realtime-counter',
                         style: 'color: #2196F3; text-decoration: none;',
-                        title: realtimeTooltip
+                        // title: realtimeTooltip
+                        title: texts.realtimeTooltip
                     });
-
                     // Add pause button next to timer
-                    const pauseTooltip = isEnglish ? 'Pause/Resume timer' :
-                                        isGerman ? 'Timer pausieren/fortsetzen' :
-                                        isFrench ? 'Mettre en pause/Reprendre le minuteur' :
-                                        isSpanish ? 'Pausar/Reanudar temporizador' :
-                                        isItalian ? 'Pausa/Riprendi timer' :
-                                        isDutch ? 'Timer pauzeren/hervatten' :
-                                        isFinnish ? 'Keskeytä/Jatka ajastinta' : 'Pause/Resume timer';
-
+                    // const pauseTooltip = isEnglish ? 'Pause/Resume timer' :
+                    //     isGerman ? 'Timer pausieren/fortsetzen' :
+                    //         isFrench ? 'Mettre en pause/Reprendre le minuteur' :
+                    //             isSpanish ? 'Pausar/Reanudar temporizador' :
+                    //                 isItalian ? 'Pausa/Riprendi timer' :
+                    //                     isDutch ? 'Timer pauzeren/hervatten' :
+                    //                         isFinnish ? 'Keskeytä/Jatka ajastinta' : 'Pause/Resume timer';
                     const $pauseButton = $('<button>', {
                         id: 'wecm-pause-button',
                         style: 'background: none; border: none; cursor: pointer; font-size: 16px; padding: 0 4px; margin-left: 4px; opacity: 0.7; transition: opacity 0.2s;',
-                        title: pauseTooltip,
+                        // title: pauseTooltip,
+                        title: texts.pauseTooltip,
                         html: '⏸️'
                     });
-
                     // Sync with checkbox
-                    $pauseButton.on('click', function() {
+                    $pauseButton.on('click', () => {
                         const $checkbox = $('#wecm-pause-tracking-checkbox');
                         $checkbox.prop('checked', !$checkbox.prop('checked')).trigger('change');
                     });
-
-                    $pauseButton.on('mouseenter', function() {
+                    $pauseButton.on('mouseenter', function () {
                         $(this).css('opacity', '1');
                     });
-
-                    $pauseButton.on('mouseleave', function() {
+                    $pauseButton.on('mouseleave', function () {
                         $(this).css('opacity', '0.7');
                     });
-
                     $realtimeInnerDiv.append($realtimeCounterElem);
                     $realtimeInnerDiv.append($pauseButton);
                     $realtimeContainer.append($realtimeInnerDiv);
                     $outputElemContainer.after($realtimeContainer);
-
                     // Set initial button state based on timeTrackingPaused
                     $pauseButton.html(timeTrackingPaused ? '▶️' : '⏸️');
                     $pauseButton.css('opacity', timeTrackingPaused ? '1' : '0.7');
-
                     // Initial update
                     updateRealtimeCounter();
                 }
             }
-
             // log('edit count = ' + editCount + ', UR count = ' + urCount.count);
             // TODO: check all editCountByType values here?
             if (!lastProfile) {
                 lastProfile = profile;
-            } else if (lastProfile.dailyEditCount[lastProfile.dailyEditCount.length - 1] !== profile.dailyEditCount[profile.dailyEditCount.length - 1]
-                    || lastProfile.editCountByType.updateRequests !== profile.editCountByType.updateRequests
-                    || lastProfile.editCountByType.mapProblems !== profile.editCountByType.mapProblems
-                    || lastProfile.editCountByType.placeUpdateRequests !== profile.editCountByType.placeUpdateRequests
-                    || lastProfile.editCountByType.segmentHouseNumbers !== profile.editCountByType.segmentHouseNumbers
-                    || lastProfile.totalEditCount !== profile.totalEditCount) {
+            }
+            else if (lastProfile.dailyEditCount[lastProfile.dailyEditCount.length - 1] !== profile.dailyEditCount[profile.dailyEditCount.length - 1]
+                || lastProfile.editCountByType.updateRequests !== profile.editCountByType.updateRequests
+                || lastProfile.editCountByType.mapProblems !== profile.editCountByType.mapProblems
+                || lastProfile.editCountByType.placeUpdateRequests !== profile.editCountByType.placeUpdateRequests
+                || lastProfile.editCountByType.segmentHouseNumbers !== profile.editCountByType.segmentHouseNumbers
+                || lastProfile.totalEditCount !== profile.totalEditCount) {
                 savesWithoutIncrease = 0;
-            } else {
+            }
+            else {
                 savesWithoutIncrease++;
             }
-
             let textColor;
             let bgColor;
             let warningStyleClass;
@@ -1229,19 +1548,19 @@
                 textColor = '#354148';
                 bgColor = 'white';
                 warningStyleClass = '';
-            } else if (savesWithoutIncrease < 10) {
+            }
+            else if (savesWithoutIncrease < 10) {
                 textColor = '#354148';
                 bgColor = 'yellow';
                 warningStyleClass = 'yellow';
-            } else {
+            }
+            else {
                 textColor = 'white';
                 bgColor = 'red';
                 warningStyleClass = 'red';
             }
-            $outputElemContainer.css('background-color', bgColor);
-
-            $outputElem.css('color', textColor).html(profile.dailyEditCount[profile.dailyEditCount.length - 1].toLocaleString());
-
+            $outputElemContainer?.css('background-color', bgColor);
+            $outputElem?.css('color', textColor).html(profile.dailyEditCount[profile.dailyEditCount.length - 1].toLocaleString());
             // Berechnung zusätzlicher Statistiken
             const last7DaysAvg = getLast7DaysAverage(profile.dailyEditCount);
             const last30DaysAvg = getLast30DaysAverage(profile.dailyEditCount);
@@ -1250,13 +1569,8 @@
             const currentStreak = getCurrentStreak(profile.dailyEditCount);
             const totalMapEdits = profile.editCountByType.segments + profile.editCountByType.venues;
             const totalClosures = profile.editCountByType.updateRequests + profile.editCountByType.placeUpdateRequests + profile.editCountByType.mapProblems;
-
             // Session-Statistiken
-            const editedSegmentKm = editedSegmentLength.toFixed(1);
-
-            // Get localized text
-            const texts = getLocalizedText();
-
+            // const editedSegmentKm = editedSegmentLength.toFixed(1);
             // Bestehende Statistiken
             const totalEditCountText = `<li>${texts.totalEdits}:&nbsp;${(profile.totalEditCount || 0).toLocaleString()}</li>`;
             const urCountText = `<li>${texts.ursClosed}:&nbsp;${(profile.editCountByType.updateRequests || 0).toLocaleString()}</li>`;
@@ -1265,7 +1579,6 @@
             const segmentEditCountText = `<li>${texts.segmentEdits}:&nbsp;${(profile.editCountByType.segments || 0).toLocaleString()}</li>`;
             const placeEditCountText = `<li>${texts.placeEdits}:&nbsp;${(profile.editCountByType.venues || 0).toLocaleString()}</li>`;
             const hnEditCountText = `<li>${texts.houseNumberEdits}:&nbsp;${(profile.editCountByType.segmentHouseNumbers || 0).toLocaleString()}</li>`;
-
             // Neue erweiterte Statistiken
             const last7DaysAvgText = `<li>${texts.avgLast7Days}:&nbsp;${last7DaysAvg.toLocaleString()}</li>`;
             const last30DaysAvgText = `<li>${texts.avgLast30Days}:&nbsp;${last30DaysAvg.toLocaleString()}</li>`;
@@ -1274,42 +1587,20 @@
             const currentStreakText = `<li>${texts.currentStreak}:&nbsp;${currentStreak}&nbsp;${texts.days}</li>`;
             const totalMapEditsText = `<li>${texts.totalMapEdits}:&nbsp;${totalMapEdits.toLocaleString()}</li>`;
             const totalClosuresText = `<li>${texts.totalClosures}:&nbsp;${totalClosures.toLocaleString()}</li>`;
-
             // Session-Statistiken
             const editedSegmentText = editedSegmentLength > 0 ? `<li>${texts.segmentsEdited}:&nbsp;${formatDistance(editedSegmentLength, 1)}</li>` : '';
-
             let warningText = '';
             if (savesWithoutIncrease) {
-                warningText = `<div class="wecm-warning ${warningStyleClass}">${savesWithoutIncrease} ${
-                    (savesWithoutIncrease > 1) ? 'consecutive saves' : 'save'} without an increase. ${
-                    (savesWithoutIncrease >= 5) ? '(Are you throttled?)' : ''}</div>`;
+                warningText = `<div class="wecm-warning ${warningStyleClass}">${savesWithoutIncrease} ${(savesWithoutIncrease > 1) ? 'consecutive saves' : 'save'} without an increase. ${(savesWithoutIncrease >= 5) ? '(Are you throttled?)' : ''}</div>`;
             }
-
             // Erweiterte Tooltip-Anzeige mit Kategorien
-            $outputElem.attr('data-original-title', `${
-                texts.tooltipHeader}<br><br><strong>📊 ${texts.basicStats}:</strong><ul>${
-                totalEditCountText}${
-                maxDailyEditsText}${
-                currentStreakText}</ul><strong>📈 ${texts.averageValues}:</strong><ul>${
-                last7DaysAvgText}${
-                last30DaysAvgText}${
-                last90DaysAvgText}</ul><strong>🗺️ ${texts.mapEdits}:</strong><ul>${
-                segmentEditCountText}${
-                placeEditCountText}${
-                hnEditCountText}${
-                totalMapEditsText}</ul><strong>🔧 ${texts.closures}:</strong><ul>${
-                urCountText}${
-                purCountText}${
-                mpCountText}${
-                totalClosuresText}</ul>${editedSegmentText ? `<strong>📏 ${texts.sessionInfo}:</strong><ul>${editedSegmentText}</ul>` : ''}${warningText}`);
+            $outputElem?.attr('data-original-title', `${texts.tooltipHeader}<br><br><strong>📊 ${texts.basicStats}:</strong><ul>${totalEditCountText}${maxDailyEditsText}${currentStreakText}</ul><strong>📈 ${texts.averageValues}:</strong><ul>${last7DaysAvgText}${last30DaysAvgText}${last90DaysAvgText}</ul><strong>🗺️ ${texts.mapEdits}:</strong><ul>${segmentEditCountText}${placeEditCountText}${hnEditCountText}${totalMapEditsText}</ul><strong>🔧 ${texts.closures}:</strong><ul>${urCountText}${purCountText}${mpCountText}${totalClosuresText}</ul>${editedSegmentText ? `<strong>📏 ${texts.sessionInfo}:</strong><ul>${editedSegmentText}</ul>` : ''}${warningText}`);
             lastProfile = profile;
         });
     }
-
     // Fallback-Funktion für Zeit-Tracking Panel
     function createFallbackTimeTrackingPanel(texts, timeTrackingTab) {
         log('WME SDK nicht verfügbar - Zeit-Tracking Tab wird als separates Element erstellt');
-
         // Erstelle einen Button zum Öffnen des Zeit-Tracking Panels
         const timeTrackingButton = $(`
             <div style="
@@ -1326,7 +1617,6 @@
                 box-shadow: 0 2px 10px rgba(0,0,0,0.3);
             ">📊 ${texts.timeTracking}</div>
         `);
-
         // Panel für Zeit-Tracking
         const timeTrackingPanel = $(`
             <div id="wecm-time-tracking-panel" style="
@@ -1342,29 +1632,23 @@
                 display: none;
             "></div>
         `);
-
         timeTrackingPanel.append(timeTrackingTab);
-
         // Event Listener für Button
-        timeTrackingButton.on('click', function() {
+        timeTrackingButton.on('click', () => {
             timeTrackingPanel.toggle();
             if (timeTrackingPanel.is(':visible')) {
                 updateTimeHistoryTable();
             }
         });
-
         // Zur Seite hinzufügen
         $('body').append(timeTrackingButton);
         $('body').append(timeTrackingPanel);
-
         // Tabelle initialisieren nachdem Panel im DOM ist
         setTimeout(() => updateTimeHistoryTable(), 50);
     }
-
     // Zeit-Tracking Tab erstellen
     function createTimeTrackingTab() {
         const texts = getLocalizedText();
-
         // Tab-Inhalt erstellen
         const tabContent = $(`
             <div id="wecm-time-tracking-tab" style="padding: 15px;">
@@ -1437,53 +1721,46 @@
                 </div>
             </div>
         `);
-
         // Event Listeners hinzufügen
-        tabContent.find('#wecm-pause-tracking-checkbox').on('change', function() {
+        tabContent.find('#wecm-pause-tracking-checkbox').on('change', function () {
             const wasPaused = timeTrackingPaused;
             timeTrackingPaused = $(this).is(':checked');
-
             if (timeTrackingPaused && !wasPaused) {
                 // Pause beginnt - Zeitpunkt merken
                 pauseStartTime = Date.now();
-            } else if (!timeTrackingPaused && wasPaused) {
+            }
+            else if (!timeTrackingPaused && wasPaused) {
                 // Pause endet - pausierte Zeit zur Gesamtpause hinzufügen
                 pausedTime += Date.now() - pauseStartTime;
                 pauseStartTime = 0;
             }
-
             // Update pause button appearance
             const $pauseButton = $('#wecm-pause-button');
             if ($pauseButton.length) {
                 $pauseButton.html(timeTrackingPaused ? '▶️' : '⏸️');
                 $pauseButton.css('opacity', timeTrackingPaused ? '1' : '0.7');
             }
-
             saveTimeTrackingSettings();
             log(`Zeit-Tracking ${timeTrackingPaused ? 'pausiert' : 'fortgesetzt'}`);
         });
-
-        tabContent.find('#wecm-show-time-checkbox').on('change', function() {
+        tabContent.find('#wecm-show-time-checkbox').on('change', function () {
             timeTrackingVisible = $(this).is(':checked');
             saveTimeTrackingSettings();
-
             // Sofort die Sichtbarkeit der Zeit-Anzeige aktualisieren - kompletten Container
             const $realtimeContainer = $realtimeCounterElem ? $realtimeCounterElem.closest('.toolbar-button') : null;
             if ($realtimeContainer) {
                 if (timeTrackingVisible) {
                     $realtimeContainer.show();
-                } else {
+                }
+                else {
                     $realtimeContainer.hide();
                 }
             }
-
             log(`Zeit-Anzeige ${timeTrackingVisible ? 'eingeblendet' : 'ausgeblendet'}`);
         });
-
-        tabContent.find('#wecm-save-time-btn').on('click', function() {
+        tabContent.find('#wecm-save-time-btn').on('click', function () {
             saveCurrentSessionTime();
             updateTimeHistoryTable();
-
             // Feedback für den Benutzer
             const button = $(this);
             const originalText = button.text();
@@ -1492,8 +1769,7 @@
                 button.text(originalText).css('background', '#2196F3');
             }, 2000);
         });
-
-        tabContent.find('#wecm-clear-history-btn').on('click', function() {
+        tabContent.find('#wecm-clear-history-btn').on('click', () => {
             if (confirm(texts.confirmClear)) {
                 timeTrackingData = [];
                 saveTimeTrackingData();
@@ -1501,23 +1777,13 @@
                 log('Zeit-Verlauf gelöscht');
             }
         });
-
         // Hover-Effekte für Buttons
-        tabContent.find('#wecm-save-time-btn').hover(
-            function() { $(this).css('background', '#1976D2'); },
-            function() { $(this).css('background', '#2196F3'); }
-        );
-
-        tabContent.find('#wecm-clear-history-btn').hover(
-            function() { $(this).css('background', '#d32f2f'); },
-            function() { $(this).css('background', '#f44336'); }
-        );
-
+        tabContent.find('#wecm-save-time-btn').hover(function () { $(this).css('background', '#1976D2'); }, function () { $(this).css('background', '#2196F3'); });
+        tabContent.find('#wecm-clear-history-btn').hover(function () { $(this).css('background', '#d32f2f'); }, function () { $(this).css('background', '#f44336'); });
         // Event-Listener für einzelne Session-Löschung (delegiert)
-        tabContent.on('click', '.wecm-delete-session-btn', function() {
-            const timestamp = parseInt($(this).data('timestamp'));
+        tabContent.on('click', '.wecm-delete-session-btn', function () {
+            const timestamp = parseInt($(this).data('timestamp'), 10);
             const texts = getLocalizedText();
-
             if (confirm(texts.confirmDeleteSession)) {
                 // Session aus dem Array entfernen
                 timeTrackingData = timeTrackingData.filter(entry => entry.timestamp !== timestamp);
@@ -1526,31 +1792,24 @@
                 log('Session gelöscht');
             }
         });
-
         // Hover-Effekte für Löschen-Buttons (delegiert)
-        tabContent.on('mouseenter', '.wecm-delete-session-btn', function() {
+        tabContent.on('mouseenter', '.wecm-delete-session-btn', function () {
             $(this).css('background', '#d32f2f');
         });
-
-        tabContent.on('mouseleave', '.wecm-delete-session-btn', function() {
+        tabContent.on('mouseleave', '.wecm-delete-session-btn', function () {
             $(this).css('background', '#f44336');
         });
-
         // Tabelle sofort beim Erstellen der UI initialisieren
         // updateTimeHistoryTable(); // Entfernt - wird nach DOM-Einfügung aufgerufen
-
         return tabContent;
     }
-
     // Zeit-Verlauf Tabelle aktualisieren
     function updateTimeHistoryTable() {
         const texts = getLocalizedText();
         const tbody = $('#wecm-time-history-body');
         tbody.empty();
-
         // Entferne vorherige Zusammenfassung
         $('#wecm-time-history-table').next('.wecm-total-summary').remove();
-
         if (timeTrackingData.length === 0) {
             tbody.append(`
                 <tr>
@@ -1561,26 +1820,21 @@
             `);
             return;
         }
-
         // Daten nach Datum sortieren (neueste zuerst)
-        const sortedData = [...timeTrackingData].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
+        const sortedData = [...timeTrackingData].sort((a, b) => b.timestamp - a.timestamp);
         // Gesamtdauer und Kilometer berechnen
         let totalDuration = 0;
         let totalKilometers = 0;
-        let totalSessions = sortedData.length;
-
+        const totalSessions = sortedData.length;
         sortedData.forEach((entry, index) => {
             totalDuration += entry.duration;
             const entryKilometers = entry.kilometers || 0;
             totalKilometers += entryKilometers;
-
             const date = new Date(entry.timestamp);
-            const dateStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
+            const dateStr = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
             const duration = formatDuration(entry.duration);
             const distanceStr = formatDistance(entryKilometers, 2);
-            const totalDurationStr = formatDuration(totalDuration);
-
+            const _totalDurationStr = formatDuration(totalDuration);
             const row = $(`
                 <tr style="border-bottom: 1px solid #eee; ${index % 2 === 0 ? 'background: #fafafa;' : ''}" data-session-index="${index}">
                     <td style="padding: 8px; font-size: 12px;">${dateStr}</td>
@@ -1600,10 +1854,8 @@
                     </td>
                 </tr>
             `);
-
             tbody.append(row);
         });
-
         // Gesamtwert unter der Tabelle hinzufügen
         const totalSummary = formatDurationDetailed(totalDuration);
         const summaryRow = $(`
@@ -1624,24 +1876,21 @@
                 <span style="color: #FF9800;">${formatDistance(totalKilometers, 2)} ${texts.edited}</span>
             </div>
         `);
-
         // Füge die Zusammenfassung nach der Tabelle hinzu
         $('#wecm-time-history-table').after(summaryRow);
     }
-
     // Dauer formatieren (Stunden:Minuten:Sekunden)
     function formatDuration(seconds) {
         const hours = Math.floor(seconds / 3600);
         const minutes = Math.floor((seconds % 3600) / 60);
         const secs = seconds % 60;
-
         if (hours > 0) {
             return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-        } else {
+        }
+        else {
             return `${minutes}:${secs.toString().padStart(2, '0')}`;
         }
     }
-
     // Detaillierte Dauer formatieren (Tage, Stunden, Minuten, Sekunden)
     function formatDurationDetailed(seconds) {
         const texts = getLocalizedText();
@@ -1649,12 +1898,9 @@
         const hours = Math.floor((seconds % 86400) / 3600);
         const minutes = Math.floor((seconds % 3600) / 60);
         const secs = seconds % 60;
-
-        let result = [];
-
+        const result = [];
         // Immer Tage anzeigen, auch wenn 0
         result.push(`${days} ${days === 1 ? texts.day : texts.daysPlural}`);
-
         if (hours > 0) {
             result.push(`${hours} ${hours === 1 ? texts.hour : texts.hoursPlural}`);
         }
@@ -1665,19 +1911,15 @@
         if (secs > 0 || (hours === 0 && minutes === 0)) {
             result.push(`${secs} sec`);
         }
-
         // Verbinde mit "und" für das letzte Element
         if (result.length > 1) {
             const last = result.pop();
-            return result.join(', ') + ' ' + texts.and + ' ' + last;
+            return `${result.join(', ')} ${texts.and} ${last}`;
         }
-
         return result[0] || `0 ${texts.daysPlural}`;
     }
-
     async function init() {
-        userName = sdk.State.getUserInfo().userName;
-
+        userName = sdk.State.getUserInfo()?.userName ?? "";
         GM_addStyle(`
             .wecm-tooltip li {text-align: left; margin: 2px 0;}
             .wecm-tooltip ul {margin: 5px 0; padding-left: 20px;}
@@ -1746,66 +1988,65 @@
                 animation: pulse 0.5s ease-in-out;
             }
         `);
-
         // Zeit-Tracking Einstellungen laden
         loadTimeTrackingSettings();
         loadTimeTrackingData();
-
         // Zeit-Tracking Tab registrieren
         const texts = getLocalizedText();
         const timeTrackingTab = createTimeTrackingTab();
-
         // Prüfe ob WME SDK verfügbar ist
-        if (sdk && sdk.Sidebar && sdk.Sidebar.registerScriptTab) {
+        if (sdk?.Sidebar?.registerScriptTab) {
             try {
                 const { tabLabel, tabPane } = await sdk.Sidebar.registerScriptTab();
-
                 // Tab-Label mit Emoji setzen
                 tabLabel.textContent = '📊';
                 tabLabel.title = texts.timeTracking;
-
                 // Tab-Inhalt hinzufügen
                 tabPane.appendChild(timeTrackingTab.get(0));
-
                 // Tabelle initialisieren nachdem sie im DOM ist
                 setTimeout(() => updateTimeHistoryTable(), 50);
-
                 // Event Listener für Tab-Aktivierung
-                tabLabel.addEventListener('click', function() {
+                tabLabel.addEventListener('click', () => {
                     // Tabelle aktualisieren wenn Tab geöffnet wird
                     setTimeout(() => updateTimeHistoryTable(), 100);
                 });
-
                 log('Zeit-Tracking Tab erfolgreich registriert');
-            } catch (error) {
-                log('Fehler beim Registrieren des Zeit-Tracking Tabs: ' + error.message);
+            }
+            catch (error) {
+                let errorMessage = 'Unbekannter Fehler';
+                if (error instanceof Error) {
+                    errorMessage = error.message;
+                }
+                else if (typeof error === 'string') {
+                    errorMessage = error;
+                }
+                else if (error && typeof error === 'object' && 'message' in error) {
+                    errorMessage = error.message;
+                }
+                log(`Fehler beim Registrieren des Zeit-Tracking Tabs: ${errorMessage}`);
                 // Fallback zur alten Methode
                 createFallbackTimeTrackingPanel(texts, timeTrackingTab);
             }
-        } else {
+        }
+        else {
             // Fallback für Test-Umgebung oder ältere WME-Versionen
             createFallbackTimeTrackingPanel(texts, timeTrackingTab);
         }
-
         // Segment edit tracking setup
         trackSegmentEdits();
-
         // Start real-time counter update interval (update every second)
         if (realtimeUpdateInterval) {
             clearInterval(realtimeUpdateInterval);
         }
         realtimeUpdateInterval = setInterval(updateRealtimeCounter, 1000);
-
         sdk.Events.on({ eventName: 'wme-save-finished', eventHandler: onSaveFinished });
         // Update the edit count first time.
         updateEditCount();
         log('Initialized with extended statistics including session tracking, real-time counter and time tracking tab.');
     }
-
     function onSaveFinished(result) {
         if (result.success) {
             updateEditCount();
-
             // Automatische Zeit-Speicherung beim erfolgreichen WME-Speichern
             // Nur speichern wenn Zeit-Tracking nicht pausiert ist
             if (!timeTrackingPaused) {
@@ -1813,6 +2054,5 @@
             }
         }
     }
-
     init();
 })();
