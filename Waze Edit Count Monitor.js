@@ -254,7 +254,7 @@
                      isSpanish ? 'Cierres' :
                      isItalian ? 'Chiusure' :
                      isDutch ? 'Sluitingen' :
-                     isFinnish ? 'Sulkemiset' : 'Schließungen',
+                     isFinnish ? 'Ratkaisut' : 'Schließungen',
 
             sessionTime: isEnglish ? 'Session time' :
                         isGerman ? 'Sitzungszeit' :
@@ -350,7 +350,7 @@
                              isSpanish ? 'Edic. núm. casa' :
                              isItalian ? 'Modif. num. civici' :
                              isDutch ? 'Huisnummer bewerkingen' :
-                             isFinnish ? 'Osoitenumeromuokkaukset' : 'House number edits',
+                             isFinnish ? 'Talonumeromuokkaukset' : 'House number edits',
 
             totalMapEdits: isEnglish ? 'Total map edits' :
                           isGerman ? 'Karten-Edits gesamt' :
@@ -366,7 +366,7 @@
                       isSpanish ? 'URs cerrados' :
                       isItalian ? 'UR chiusi' :
                       isDutch ? 'URs gesloten' :
-                      isFinnish ? 'URit suljettu' : 'URs closed',
+                      isFinnish ? 'Ratkaistut URit' : 'URs closed',
 
             pursClosed: isEnglish ? 'PURs closed' :
                        isGerman ? 'PURs closed' :
@@ -374,7 +374,7 @@
                        isSpanish ? 'PURs cerrados' :
                        isItalian ? 'PUR chiusi' :
                        isDutch ? 'PURs gesloten' :
-                       isFinnish ? 'PURit suljettu' : 'PURs closed',
+                       isFinnish ? 'Ratkaistut PURit' : 'PURs closed',
 
             mpsClosed: isEnglish ? 'MPs closed' :
                       isGerman ? 'MPs closed' :
@@ -382,7 +382,7 @@
                       isSpanish ? 'MPs cerrados' :
                       isItalian ? 'MP chiusi' :
                       isDutch ? 'MPs gesloten' :
-                      isFinnish ? 'MPt suljettu' : 'MPs closed',
+                      isFinnish ? 'Ratkaistut MPt' : 'MPs closed',
 
             totalClosures: isEnglish ? 'Total closures' :
                           isGerman ? 'Schließungen gesamt' :
@@ -390,7 +390,7 @@
                           isSpanish ? 'Total cierres' :
                           isItalian ? 'Totale chiusure' :
                           isDutch ? 'Totaal sluitingen' :
-                          isFinnish ? 'Sulkemisia yhteensä' : 'Schließungen gesamt',
+                          isFinnish ? 'Ratkaisuja yhteensä' : 'Schließungen gesamt',
 
             // Zeit-Tracking Texte
             timeTracking: isEnglish ? 'Time Tracking' :
@@ -449,6 +449,8 @@
                      isDutch ? 'Duur' :
                      isFinnish ? 'Kesto' : 'Duration',
 
+            kilometer: isFinnish ? 'Kilometrit' : 'Kilometer',
+
             segments: isEnglish ? `Segments (${getDistanceUnit()})` :
                      isGerman ? `Segmente (${getDistanceUnit()})` :
                      isFrench ? `Segments (${getDistanceUnit()})` :
@@ -504,7 +506,7 @@
                             isSpanish ? 'No hay datos disponibles' :
                             isItalian ? 'Nessun dato disponibile' :
                             isDutch ? 'Geen gegevens beschikbaar' :
-                            isFinnish ? 'Ei tietoja saatavilla' : 'No data available',
+                            isFinnish ? 'Tietoja ei saatavilla' : 'No data available',
 
             total: isEnglish ? 'Total' :
                   isGerman ? 'Gesamt' :
@@ -520,7 +522,7 @@
                      isSpanish ? 'Sesiones' :
                      isItalian ? 'Sessioni' :
                      isDutch ? 'Sessies' :
-                     isFinnish ? 'Istunnot' : 'Sessions',
+                     isFinnish ? 'istuntoa' : 'Sessions',
 
             edited: isEnglish ? 'edited' :
                    isGerman ? 'bearbeitet' :
@@ -1414,7 +1416,7 @@
                             <tr>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${texts.date}</th>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${texts.duration}</th>
-                                <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${isImperialUnits() ? 'Miles' : 'Kilometer'}</th>
+                                <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: left;">${isImperialUnits() ? 'Miles' : texts.kilometer}</th>
                                 <th style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center; width: 40px;"></th>
                             </tr>
                         </thead>
