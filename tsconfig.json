@@ -1,0 +1,17 @@
+{
+	"compileOnSave": true,
+	"compilerOptions": {
+		"target": "es2022",
+		"module": "ES2022",
+		"moduleResolution": "bundler",
+		"esModuleInterop": true,
+		"forceConsistentCasingInFileNames": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"allowJs": true,
+		"outDir": "./",
+		"types": ["jquery", "wme-sdk-typings", "tampermonkey"]
+	},
+	"exclude": ["node_modules", "releases"],
+	"include": ["./Waze Edit Count Monitor.ts"]
+}

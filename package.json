@@ -1,0 +1,24 @@
+{
+	"name": "wme-edit-count-monitor",
+	"version": "2026.07.26.001",
+	"description": "Provides Monitoring for Users Edit Count",
+	"main": "Waze Edit Count Monitor.ts",
+	"scripts": {
+		"build": "tsc",
+		"lint": "biome check",
+		"format": "biome format --write ."
+	},
+	"type": "module",
+	"private": true,
+	"devDependencies": {
+		"@biomejs/biome": "2.4.16",
+		"@types/jquery": "^4.0.1",
+		"@types/tampermonkey": "^5.0.4",
+		"typescript": "^6.0.3",
+		"wme-sdk-typings": "https://web-assets.waze.com/wme_sdk_docs/beta/latest/wme-sdk-typings.tgz"
+	},
+	"dependencies": {
+		"jquery": "^4.0.0",
+		"prettier": "^3.5.1"
+	}
+}
