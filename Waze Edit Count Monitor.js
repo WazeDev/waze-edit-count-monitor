@@ -1097,6 +1097,123 @@
         return length;
     }
 
+    // WECM compatibility patch: no dependency on $.fn.tooltip (Bootstrap/jQuery UI).
+    // Render the popup outside the toolbar, with scoped styling and viewport positioning.
+    function installStatsPopup(anchor) {
+        const host = document.createElement('div');
+        host.id = 'wecm-stats-popup';
+        const shadow = host.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = `
+            :host {
+                position: fixed !important; z-index: 100000 !important;
+                display: block; margin: 0 !important; padding: 0 !important;
+                max-width: calc(100vw - 16px); box-sizing: border-box;
+            }
+            :host([hidden]) { display: none !important; }
+            .panel {
+                box-sizing: border-box; max-width: min(400px, calc(100vw - 16px));
+                width: max-content; padding: 10px 13px;
+                color: #fff; background: rgba(32, 37, 43, .98);
+                border-radius: 6px; box-shadow: 0 4px 14px #0005;
+                font: 13px/1.4 Arial, sans-serif; text-align: left;
+                overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+            }
+            li { text-align: left; margin: 2px 0; }
+            ul { margin: 5px 0; padding-left: 20px; }
+            strong { color: #64b5f6; display: block; margin-top: 8px; margin-bottom: 4px; }
+            .wecm-warning { border-radius: 8px; padding: 3px; margin-top: 8px; margin-bottom: 5px; }
+            .wecm-warning.yellow { background: yellow; color: black; }
+            .wecm-warning.red { background: red; color: white; }
+        `;
+        const panel = document.createElement('div');
+        panel.className = 'panel';
+        host.setAttribute('role', 'tooltip');
+        shadow.append(style, panel);
+        host.hidden = true;
+        document.body.appendChild(host);
+
+        let showTimer, hideTimer, frame;
+        let overAnchor = false, overPopup = false, keyboardFocus = false;
+        // Preserve the exact existing localized statistics markup and warning contents.
+        function refresh() {
+            const html = anchor.getAttribute('data-original-title') || '';
+            if (panel.innerHTML !== html) panel.innerHTML = html;
+        }
+        function position() {
+            if (host.hidden) return;
+            if (!anchor.isConnected || !anchor.getClientRects().length) {
+                close();
+                if (!anchor.isConnected) host.remove();
+                return;
+            }
+            const r = anchor.getBoundingClientRect();
+            const vw = document.documentElement.clientWidth;
+            const vh = document.documentElement.clientHeight;
+            const margin = 8, gap = 4;
+            if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) {
+                close(); return;
+            }
+            const below = Math.max(0, vh - r.bottom - gap - margin);
+            const above = Math.max(0, r.top - gap - margin);
+            const natural = panel.scrollHeight + 2;
+            const down = below >= natural || below >= above;
+            panel.style.maxHeight = Math.max(0, (down ? below : above)) + 'px';
+            const rect = host.getBoundingClientRect();
+            host.style.left = Math.max(margin, Math.min(r.left + r.width / 2 - rect.width / 2, vw - rect.width - margin)) + 'px';
+            host.style.top = Math.max(margin, down ? r.bottom + gap : r.top - gap - rect.height) + 'px';
+            frame = requestAnimationFrame(position);
+        }
+        function open() {
+            clearTimeout(showTimer);
+            if (!anchor.isConnected || (!overAnchor && !keyboardFocus)) return;
+            refresh();
+            if (!host.hidden) return;
+            host.hidden = false;
+            anchor.setAttribute('aria-describedby', host.id);
+            position();
+        }
+        function close() {
+            clearTimeout(showTimer); clearTimeout(hideTimer);
+            cancelAnimationFrame(frame);
+            host.hidden = true;
+            anchor.removeAttribute('aria-describedby');
+            overPopup = false;
+        }
+        function scheduleOpen() {
+            clearTimeout(hideTimer); clearTimeout(showTimer);
+            showTimer = setTimeout(open, 100);
+        }
+        function scheduleClose() {
+            clearTimeout(showTimer); clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => {
+                if (!overAnchor && !overPopup && !keyboardFocus) close();
+            }, 180);
+        }
+        anchor.addEventListener('pointerenter', () => { overAnchor = true; scheduleOpen(); });
+        anchor.addEventListener('pointerleave', () => { overAnchor = false; scheduleClose(); });
+        anchor.addEventListener('focus', () => {
+            keyboardFocus = anchor.matches(':focus-visible');
+            if (keyboardFocus) scheduleOpen();
+        });
+        anchor.addEventListener('blur', () => { keyboardFocus = false; scheduleClose(); });
+        host.addEventListener('pointerenter', () => { overPopup = true; clearTimeout(hideTimer); });
+        host.addEventListener('pointerleave', () => { overPopup = false; scheduleClose(); });
+        // Scope Escape handling to an open popup without interfering with editor shortcuts.
+        const onKey = event => { if (event.key === 'Escape' && !host.hidden) close(); };
+        document.addEventListener('keydown', onKey);
+        // Profile refreshes reuse the same popup. Removing the counter also removes its portal/listeners.
+        const titleObserver = new MutationObserver(refresh);
+        titleObserver.observe(anchor, { attributes: true, attributeFilter: ['data-original-title'] });
+        const observer = new MutationObserver(() => {
+            if (!anchor.isConnected || !host.isConnected) {
+                close(); host.remove(); observer.disconnect(); titleObserver.disconnect();
+                document.removeEventListener('keydown', onKey);
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
     function updateEditCount() {
         sdk.DataModel.Users.getUserProfile({ userName }).then(profile => {
         // Add the counter div if it doesn't exist.
@@ -1119,14 +1236,7 @@
                 // Beta WME, as of 4/25/2023
                     $('#toolbar > div > div.secondary-toolbar > div:nth-child(1)').after($outputElemContainer);
                 }
-                $outputElem.tooltip({
-                    placement: 'auto top',
-                    delay: { show: 100, hide: 100 },
-                    html: true,
-                    template: '<div class="tooltip wecm-tooltip" role="tooltip"><div class="tooltip-arrow"></div>'
-                        + '<div class="wecm-tooltip-header"><b></b></div>'
-                        + '<div class="wecm-tooltip-body tooltip-inner""></div></div>'
-                });
+                installStatsPopup($outputElem[0]);
 
                 // Add real-time counter element if it doesn't exist
                 if ($('#wecm-realtime-counter').length === 0) {
